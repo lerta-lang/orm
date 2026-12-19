@@ -27,7 +27,7 @@ export struct Query
 
   ## The rows whose column holds one of the values.
   where_in := (column: String, ids: Int[]): Query ->
-    list := listed(@connection.dialect, [id for id in ids], 'Int')
+    list := listed(@connection.dialect, @connection.offset, [id for id in ids], 'Int')
     sql := "#{ROW}.#{identifier(@, column)} IN #{list.sql}"
     { @..., conditions: [@conditions..., { list..., sql }] }
 
@@ -85,7 +85,7 @@ export struct Query
     await run(@, [Fragment("DELETE FROM #{identifier(@, @table.name)}"), rows_of_ids(@)])
 
 fragment := <F>(query: Query, formula: Formula<F, Value>) ->
-  fragment_of(formula, query.table, ROW, query.tables, query.connection.dialect)
+  fragment_of(formula, query.table, ROW, query.tables, query.connection)
 
 identifier := (query: Query, name: String) -> query.connection.dialect.identifier(name)
 

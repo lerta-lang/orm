@@ -6,7 +6,7 @@ import PostgreSQLError from '../exports/postgres'
 import assert_rejects, assert_throws, describe, test from 'std:test'
 
 schema := (database: Database) ->
-  db := Schema(await database.open('query'))
+  db := Schema(await database.open('query', '+00:00'))
   await db.create_tables()
   core := await db.teams.insert({ name: 'core' })
   web := await db.teams.insert({ name: 'web' })
@@ -182,7 +182,7 @@ for database in DATABASES
 
     describe 'a transaction', ->
       test 'runs the queries of a schema of its own, and rolls them back with it', ->
-        db := Schema(await database.open('query'))
+        db := Schema(await database.open('query', '+00:00'))
         await db.create_tables()
         await db.transaction((tx) -> await tx.teams.insert({ name: 'core' }))
         failed := db.transaction((tx) ->

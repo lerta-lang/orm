@@ -7,13 +7,13 @@ import connection_of as sqlite_of, SQLite from '../exports/sqlite'
 import env from 'std:process'
 
 ## A database by its name, whose `open` gives a connection to an empty one of the name, apart from
-## those of the other test files, which run at the same time.
+## those of the other test files, which run at the same time, of a time zone.
 export struct Database
   name: String
-  open: (String) -> Promise<Connection>
+  open: (String, String) -> Promise<Connection>
 
 export DATABASES: Database[] = [
-  { name: 'SQLite', open: (_) -> sqlite_of(SQLite.open(':memory:')) }
+  { name: 'SQLite', open: (_, time_zone) -> await sqlite_of(SQLite.open(':memory:'), time_zone) }
   mysql()...
   postgres()...
 ]
@@ -21,32 +21,30 @@ export DATABASES: Database[] = [
 mysql := (): Database[] ->
   given := env['ORM_MYSQL_PORT'] else return []
   port := given.parse_int()!
-  open := (name: String) ->
+  open := (name: String, time_zone: String) ->
     server := await MySQL.connect('127.0.0.1', port: port, user: 'root', password: 'root')
     await server.execute("DROP DATABASE IF EXISTS orm_#{name}")
     await server.execute("CREATE DATABASE orm_#{name}")
     server.close()
     database := "orm_#{name}"
-    mysql_of(
-      await MySQL.connect(
-        '127.0.0.1', port: port, user: 'root', password: 'root', database: database
-      )
+    connected := await MySQL.connect(
+      '127.0.0.1', port: port, user: 'root', password: 'root', database: database
     )
+    await mysql_of(connected, time_zone)
   [{ name: 'MySQL', open }]
 
 postgres := (): Database[] ->
   given := env['ORM_PG_PORT'] else return []
   port := given.parse_int()!
-  open := (name: String) ->
+  open := (name: String, time_zone: String) ->
     server :=
       await PostgreSQL.connect('127.0.0.1', port: port, user: 'postgres', password: 'postgres')
     await server.execute("DROP DATABASE IF EXISTS orm_#{name} WITH (FORCE)")
     await server.execute("CREATE DATABASE orm_#{name}")
     server.close()
     database := "orm_#{name}"
-    pg_of(
-      await PostgreSQL.connect(
-        '127.0.0.1', port: port, user: 'postgres', password: 'postgres', database: database
-      )
+    connected := await PostgreSQL.connect(
+      '127.0.0.1', port: port, user: 'postgres', password: 'postgres', database: database
     )
+    await pg_of(connected, time_zone)
   [{ name: 'PostgreSQL', open }]

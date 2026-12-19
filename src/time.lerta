@@ -1,0 +1,114 @@
+# The times of the columns, as a database keeps them: written as the text of the date and the time
+# of day at the connection's offset from UTC, `YYYY-MM-DD HH:MM:SS.ffffff`.
+import floor, round from 'std:math'
+import LocalDateTime, UTCDateTime from 'std:time'
+
+## A time of either calendar.
+export type Time = UTCDateTime | LocalDateTime
+
+## The seconds of an offset from UTC written `+09:00`, as a time zone of a connection, of the
+## offsets that MySQL takes.
+export offset_of := (time_zone: String): Int ->
+  refused :=
+    ValueError("a time zone is an offset from UTC of -13:59 to +14:00, as +09:00, not #{time_zone}")
+  sign :=
+    case
+      when time_zone.starts_with('+') then 1
+      when time_zone.starts_with('-') then -1
+      else throw refused
+  (hours_text, minutes_text) := time_zone.skip(1).split_once(':') else throw refused
+  minutes := digits_of(minutes_text, 2, refused)
+  offset := sign * (digits_of(hours_text, 2, refused) * 3600 + minutes * 60)
+  throw refused if minutes >= 60 or offset > 14 * 3600 or offset < -(13 * 3600 + 59 * 60)
+  offset
+
+## The offset, of whole minutes, written as offset_of reads it.
+export offset_text := (offset: Int): String ->
+  sign := offset < 0 then '-' else '+'
+  minutes := (offset < 0 then -offset else offset) / 60
+  "#{sign}#{padded(minutes / 60, 2)}:#{padded(minutes % 60, 2)}"
+
+## The text of the time at the offset, to the microsecond; a ValueError for a year outside 1000 to
+## 9999, the years of every database, MySQL's the fewest.
+export time_text := (time: Time, offset: Int): String ->
+  # The microseconds of the second, as the seconds since the epoch, a Float, lose them after 2242.
+  fraction := time.second - floor(time.second)
+  var whole = round(time.time() - fraction).to_int()!
+  var micros = round(fraction * 1000000.0).to_int()!
+  if micros == 1000000
+    whole += 1
+    micros = 0
+  shifted := UTCDateTime.at((whole + offset).to_float())
+  unless shifted.year in 1000..=9999
+    throw ValueError(
+      "a time of a column is of a year of 1000 to 9999 at #{offset_text(offset)}, not #{time}"
+    )
+  { year, month, day, hour, minute } := shifted
+  second := shifted.second.to_int()!
+  date := "#{padded(year, 4)}-#{padded(month, 2)}-#{padded(day, 2)}"
+  "#{date} #{padded(hour, 2)}:#{padded(minute, 2)}:#{padded(second, 2)}.#{padded(micros, 6)}"
+
+## The UTC time of a column's text, which is at the offset unless it tells its own; nil of MySQL's
+## date of zeros, which some databases keep for none.
+export utc_of := (text: String?, offset: Int): UTCDateTime? ->
+  { whole, micros } := read(text, offset) else return nil
+  utc := UTCDateTime.at(whole.to_float())
+  { utc..., second: utc.second + micros.to_float() / 1000000.0 }
+
+## The time of a column's text in the program's local time, as std:time's LocalDateTime is.
+export local_of := (text: String?, offset: Int): LocalDateTime? ->
+  { whole, micros } := read(text, offset) else return nil
+  local := LocalDateTime.at(whole.to_float())
+  { local..., second: local.second + micros.to_float() / 1000000.0 }
+
+# The seconds since the Unix epoch, whole, and the microseconds after them.
+struct Instant
+  whole: Int
+  micros: Int
+
+# As MySQL writes a DATETIME, and PostgreSQL a timestamptz, with an offset of `+09`, `+05:30` or
+# `+00:00:00` after it, or with `T` and `Z` as ISO 8601 writes them, as another program may.
+read := (given: String?, offset: Int): Instant? ->
+  text := given else return nil
+  return nil if text.starts_with('0000-00-00')
+  refused := ValueError("no time of a column: #{text}")
+  (date, rest) := text.split_once(' ') else text.split_once('T') else throw refused
+  dates := date.split('-')
+  throw refused unless dates.length == 3
+  (clock, zone) := zone_of(rest, offset, refused)
+  (seconds_text, fraction) := clock.split_once('.') else (clock, '')
+  clocks := seconds_text.split(':')
+  throw refused if clocks.length != 3 or fraction.count() > 6 or clock.ends_with('.')
+  micros :=
+    if fraction.is_empty()
+      0
+    else
+      digits_of(fraction.pad_end(6, '0'), 6, refused)
+  utc := UTCDateTime.of
+    digits_of(dates[0], 4, refused)
+    digits_of(dates[1], 2, refused)
+    digits_of(dates[2], 2, refused)
+    hour: digits_of(clocks[0], 2, refused)
+    minute: digits_of(clocks[1], 2, refused)
+    second: digits_of(clocks[2], 2, refused).to_float()
+  whole := (utc else throw refused).time().to_int()! - zone
+  { whole, micros }
+
+# The time of day before an offset, and the offset's seconds, or the connection's without one.
+zone_of := (rest: String, offset: Int, refused: ValueError) ->
+  for sign in [1, -1]
+    if (clock, zone) := rest.split_once(sign == 1 then '+' else '-')
+      parts := zone.split(':')
+      throw refused if parts.length > 3
+      var seconds = 0
+      for part at index in parts
+        seconds += digits_of(part, 2, refused) * [3600, 60, 1][index]
+      return (clock, sign * seconds)
+  return (clock, 0) if clock := rest.without_suffix('Z')
+  (rest, offset)
+
+digits_of := (text: String, count: Int, refused: ValueError) ->
+  throw refused if text.count() != count or not text.is_digits()
+  text.parse_int()!
+
+padded := (value: Int, width: Int) -> "#{value}".pad_start(width, '0')

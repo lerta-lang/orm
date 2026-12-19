@@ -1,6 +1,18 @@
 # What runs the statements of the queries, of any database, as its adapter in exports/ makes it.
 import Dialect from './dialect'
+import local_of, time_text, utc_of from './time'
 import Value from './values'
+import LocalDateTime, UTCDateTime from 'std:time'
+
+## A value as a database takes it: a Value whose time connection_by writes as its text.
+export type Stored = (Int | Float | String | Bool)?
+
+## The columns of a row as a database gives them.
+export struct Cells
+  int: (String) -> Int?
+  float: (String) -> Float?
+  text: (String) -> String?
+  bool: (String) -> Bool?
 
 ## A row of a statement's result, whose columns are read by name.
 export struct Row
@@ -8,10 +20,25 @@ export struct Row
   float: (String) -> Float?
   text: (String) -> String?
   bool: (String) -> Bool?
+  utc: (String) -> UTCDateTime?
+  local: (String) -> LocalDateTime?
+
+## What an adapter runs the statements of a database or of a transaction by, of the values that
+## the database takes: a Connection before connection_by writes and reads its times.
+export struct Driver
+  dialect: Dialect
+  query: (String, Stored[]) -> Promise<Cells[]>
+  execute: (String, Stored[]) -> Promise<Int>
+  insert: (String, Stored[]) -> Promise<Int>
+  transaction: ((Driver) -> Promise) -> Promise
+  close: () -> void
 
 ## A database or one of its transactions, with its SQL.
 export struct Connection
   dialect: Dialect
+
+  ## The seconds of the offset from UTC at which the database keeps its times (see time.lerta).
+  offset: Int
 
   ## The rows of a statement.
   query: (String, Value[]) -> Promise<Row[]>
@@ -28,3 +55,37 @@ export struct Connection
 
   ## Closes the database.
   close: () -> void
+
+## The connection of the driver, whose times are kept at the offset.
+export connection_by := (driver: Driver, offset: Int): Connection ->
+  stored := (values: Value[]): Stored[] ->
+    [
+      for value in values
+        stored_of(value, offset)
+    ]
+  Connection({
+    dialect: driver.dialect
+    offset
+    query: (sql, values) ->
+      [
+        for cells in await driver.query(sql, stored(values))
+          row_of(cells, offset)
+      ]
+    execute: (sql, values) -> await driver.execute(sql, stored(values))
+    insert: (sql, values) -> await driver.insert(sql, stored(values))
+    transaction: (body) ->
+      await driver.transaction((inner) -> await body(connection_by(inner, offset)))
+    close: driver.close
+  })
+
+stored_of := (value: Value, offset: Int) ->
+  if value is UTCDateTime | LocalDateTime
+    time_text(value, offset)
+  else
+    value
+
+row_of := (cells: Cells, offset: Int) ->
+  { int, float, text, bool } := cells
+  utc := (name: String) -> utc_of(text(name), offset)
+  local := (name: String) -> local_of(text(name), offset)
+  Row({ int, float, text, bool, utc, local })

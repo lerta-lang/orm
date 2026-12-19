@@ -69,7 +69,16 @@ export SQLITE: Dialect =
   numbered: false
   true_sql: '1'
   false_sql: '0'
-  types: Map([('Int', 'INTEGER'), ('Float', 'REAL'), ('String', 'TEXT'), ('Bool', 'INTEGER')])
+  types: Map(
+    [
+      ('Int', 'INTEGER')
+      ('Float', 'REAL')
+      ('String', 'TEXT')
+      ('Bool', 'INTEGER')
+      ('UTCDateTime', 'TEXT')
+      ('LocalDateTime', 'TEXT')
+    ]
+  )
   binary_text: ''
   id_column: 'INTEGER PRIMARY KEY'
   inline_indexes: false
@@ -95,8 +104,16 @@ liked := (text: Fragment, prefix: String) ->
   pattern := Fragment({ sql: '?', values: ["#{escaped}%"] })
   spliced(['(', text, ' LIKE ', pattern, " ESCAPE '!')"])
 
-MYSQL_TYPES :=
-  Map([('Int', 'BIGINT'), ('Float', 'DOUBLE'), ('String', 'VARCHAR(255)'), ('Bool', 'BOOLEAN')])
+MYSQL_TYPES := Map(
+  [
+    ('Int', 'BIGINT')
+    ('Float', 'DOUBLE')
+    ('String', 'VARCHAR(255)')
+    ('Bool', 'BOOLEAN')
+    ('UTCDateTime', 'DATETIME(6)')
+    ('LocalDateTime', 'DATETIME(6)')
+  ]
+)
 
 # The binary collation that does not pad, so that a space at the end counts.
 MYSQL_BINARY := ' COLLATE utf8mb4_0900_bin'
@@ -123,8 +140,16 @@ export MYSQL: Dialect =
     columns := "COLUMNS (value #{column} PATH '$')"
     "(SELECT value FROM JSON_TABLE(?, '$[*]' #{columns}) AS listed WHERE value IS NOT NULL)"
 
-POSTGRES_TYPES :=
-  Map([('Int', 'BIGINT'), ('Float', 'DOUBLE PRECISION'), ('String', 'TEXT'), ('Bool', 'BOOLEAN')])
+POSTGRES_TYPES := Map(
+  [
+    ('Int', 'BIGINT')
+    ('Float', 'DOUBLE PRECISION')
+    ('String', 'TEXT')
+    ('Bool', 'BOOLEAN')
+    ('UTCDateTime', 'timestamptz')
+    ('LocalDateTime', 'timestamptz')
+  ]
+)
 
 POSTGRES_BINARY := ' COLLATE "C"'
 

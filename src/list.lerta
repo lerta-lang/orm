@@ -2,22 +2,24 @@
 import Dialect from './dialect'
 import fail, Fragment from './fragment'
 import kind_of_value, Value from './values'
+import time_text from './time'
 import encode_json from 'std:json'
 import INFINITY from 'std:math'
+import LocalDateTime, UTCDateTime from 'std:time'
 
 ## The list as one parameter, of the column type of `kind`, or else of its first value that has
 ## one, or Int.
-export listed := (dialect: Dialect, values: Value[], kind: String?): Fragment ->
+export listed := (dialect: Dialect, offset: Int, values: Value[], kind: String?): Fragment ->
   Fragment({
     sql: dialect.list(kind else kind_of_values(values) else 'Int')
-    values: ["[#{[json_of(value) for value in values].join(',')}]"]
+    values: ["[#{[json_of(value, offset) for value in values].join(',')}]"]
   })
 
 ## Whether the value of `left` is in the list, of a kind as `listed` takes it.
 export within_list := (
-  dialect: Dialect, left: Fragment, kind: String?, values: Value[]
+  dialect: Dialect, offset: Int, left: Fragment, kind: String?, values: Value[]
 ): Fragment ->
-  list := listed(dialect, values, kind)
+  list := listed(dialect, offset, values, kind)
 
   # The list leaves nil out, so NULL, in no list, is tested apart.
   nil_listed := values.any((value) -> value == nil) then dialect.true_sql else dialect.false_sql
@@ -33,7 +35,7 @@ kind_of_values := (values: Value[]) ->
     return kind if kind := kind_of_value(value)
   nil
 
-json_of := (value: Value): String ->
+json_of := (value: Value, offset: Int): String ->
   case value
     when Int then encode_json(value)
     when Float
@@ -43,4 +45,5 @@ json_of := (value: Value): String ->
     when String then encode_json(value)
     when Bool
       value then '1' else '0'
+    when UTCDateTime, LocalDateTime then encode_json(time_text(value, offset))
     else 'null'

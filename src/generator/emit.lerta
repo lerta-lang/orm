@@ -52,7 +52,15 @@ header := (tables: TableSpec[], package: String) ->
     # Generated from a schema by orm: do not edit.
     import #{imported} from '#{package}'
     import Formula from 'std:formula'
-    """
+    #{times_import(tables)}"""
+
+# The types of std:time that the columns are of, which the module imports only if it reads them.
+times_import := (tables: TableSpec[]) ->
+  types := [
+    for type in TIMES when tables.any((table) -> table.columns.any((column) -> column.type == type))
+      type
+  ]
+  types.is_empty() then '' else "import #{types.join(', ')} from 'std:time'\n"
 
 PREAMBLE := '''
   export type Unloaded = {}
@@ -125,7 +133,18 @@ row_function := (names: Names) ->
   fields := ["id: row.int('id')!", read..., empty...].join(', ')
   "#{names.row_function} := (row: Row): #{names.row} -> #{names.row}({ #{fields} })\n"
 
-READERS := Map([('Int', 'int'), ('Float', 'float'), ('String', 'text'), ('Bool', 'bool')])
+READERS := Map(
+  [
+    ('Int', 'int')
+    ('Float', 'float')
+    ('String', 'text')
+    ('Bool', 'bool')
+    ('UTCDateTime', 'utc')
+    ('LocalDateTime', 'local')
+  ]
+)
+
+TIMES := ['LocalDateTime', 'UTCDateTime']
 
 field_of_row := (column: ColumnSpec) ->
   reader := READERS[column.type]!

@@ -1,0 +1,92 @@
+# fmt: off
+# Generated from a schema by orm: do not edit.
+import columns_of, Connection, create_statements, Query, Row, Table, Value from '../../exports'
+import Formula from 'std:formula'
+import LocalDateTime, UTCDateTime from 'std:time'
+
+export type Unloaded = {}
+
+## The rows that a row has many of, as a formula reads them.
+export interface Many<R>
+  any: ((R) -> Bool) -> Bool
+  count: () -> Int
+
+export interface EventRef
+  id: Int
+  name: String
+  starts_at: UTCDateTime
+  ends_at: LocalDateTime?
+
+export struct Event
+  id: Int
+  name: String
+  starts_at: UTCDateTime
+  ends_at: LocalDateTime?
+
+export struct NewEvent
+  name: String
+  starts_at: UTCDateTime
+  ends_at: LocalDateTime? = nil
+
+EVENTS_TABLE: Table =
+  name: 'events'
+  columns: [{ name: 'name', type: 'String', length: nil, optional: false, unique: false, references: nil }, { name: 'starts_at', type: 'UTCDateTime', length: nil, optional: false, unique: false, references: nil }, { name: 'ends_at', type: 'LocalDateTime', length: nil, optional: true, unique: false, references: nil }]
+  belongs_to: []
+  has_many: []
+  indexes: [{ columns: ['starts_at'], unique: false }]
+
+event_of := (row: Row): Event -> Event({ id: row.int('id')!, name: row.text('name')!, starts_at: row.utc('starts_at')!, ends_at: row.local('ends_at') })
+
+export class EventsQuery
+  args
+    query: Query
+    load: (Event[]) -> Promise<Event[]>
+
+  where := (condition: Formula<(EventRef) -> Bool, Value>): EventsQuery ->
+    @derived(@query.where(condition))
+  order_by := <V>(key: Formula<(EventRef) -> V, Value>): EventsQuery ->
+    @derived(@query.order_by(key, false))
+  order_by_desc := <V>(key: Formula<(EventRef) -> V, Value>): EventsQuery ->
+    @derived(@query.order_by(key, true))
+  limit := (count: Int): EventsQuery -> @derived(@query.limit_to(count))
+  offset := (count: Int): EventsQuery -> @derived(@query.skip(count))
+  where_in := (column: String, ids: Int[]): EventsQuery ->
+    @derived(@query.where_in(column, ids))
+
+  all := (): Promise<Event[]> ->
+    await @load([event_of(row) for row in await @query.rows()])
+  first := (): Promise<Event?> ->
+    rows := await @derived(@query.narrowed(1)).all()
+    rows.is_empty() then nil else rows[0]
+  count := (): Promise<Int> -> await @query.count()
+  delete := (): Promise<Int> -> await @query.delete()
+  update := (changes: Partial<NewEvent>): Promise<Int> ->
+    await @query.update(columns_of(changes))
+  insert := (row: NewEvent): Promise<Event> ->
+    id := await @query.insert([('name', row.name), ('starts_at', row.starts_at), ('ends_at', row.ends_at)])
+    Event({ id, name: row.name, starts_at: row.starts_at, ends_at: row.ends_at })
+
+  private derived := (query: Query) -> EventsQuery({ query, load: @load })
+
+TABLES := Map([('events', EVENTS_TABLE)])
+
+events_query := (query: Query) -> EventsQuery({ query: query.of('events'), load: (rows) -> rows })
+
+## The tables of the schema, of the connection.
+export class Schema
+  args
+    connection: Connection
+  events: EventsQuery = events_query(Query({ connection: @connection, tables: TABLES, table: EVENTS_TABLE }))
+
+  ## Creates the tables and their indexes that do not exist.
+  create_tables := (): Promise ->
+    for statement in create_statements(@connection.dialect, [EVENTS_TABLE])
+      await @connection.execute(statement, [])
+
+  ## Runs the body in a transaction, of the tables of its own connection: commits it once the
+  ## body ends, or rolls it back if the body throws, and throws again.
+  transaction := (body: (Schema) -> Promise): Promise ->
+    await @connection.transaction((connection) -> await body(Schema(connection)))
+
+  ## Closes the database.
+  close := (): void -> @connection.close()

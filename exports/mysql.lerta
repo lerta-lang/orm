@@ -1,39 +1,43 @@
 # The connection of the queries to MySQL, with the package that connects to it.
-import Connection, Row from '../src/connection'
+import Cells, Connection, connection_by, Driver, Stored from '../src/connection'
 import MYSQL from '../src/dialect'
-import Value from '../src/values'
-import MySQL, Row as MySQLRow, Transaction, Value as Stored from 'mysql'
+import offset_of, offset_text from '../src/time'
+import MySQL, Row as MySQLRow, Transaction, Value as Taken from 'mysql'
 export MySQL, MySQLError from 'mysql'
 
 ## The connection of the queries to the database, as
-## `Schema(connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app')))`.
-export connection_of := (database: MySQL): Connection -> connected(database, -> database.close())
+## `Schema(await connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app')))`,
+## whose times are kept at the offset from UTC of `time_zone`, as `+09:00`, which the session's
+## time zone is set to too, so that NOW() and a TIMESTAMP agree with them.
+export connection_of := (database: MySQL, time_zone = '+00:00'): Promise<Connection> ->
+  offset := offset_of(time_zone)
+  await database.execute("SET time_zone = '#{offset_text(offset)}'")
+  connection_by(connected(database, -> database.close()), offset)
 
 # Of the database or of a transaction, which closes with its body.
-connected := (database: MySQL | Transaction, close: () -> void): Connection ->
-  Connection({
+connected := (database: MySQL | Transaction, close: () -> void): Driver ->
+  Driver({
     dialect: MYSQL
-    query: (sql, values) -> [row_of(row) for row in await database.query(sql, stored(values))]
-    execute: (sql, values) -> await database.execute(sql, stored(values))
-    insert: (sql, values) -> await database.execute_for_id(sql, stored(values))
+    query: (sql, values) -> [cells_of(row) for row in await database.query(sql, taken(values))]
+    execute: (sql, values) -> await database.execute(sql, taken(values))
+    insert: (sql, values) -> await database.execute_for_id(sql, taken(values))
     transaction: (body) ->
       await database.transaction((transaction) ->
-        await body(
-          connected(transaction, -> throw ValueError('a transaction closes with its body'))
-        )
+        closed := (): void -> throw ValueError('a transaction closes with its body')
+        await body(connected(transaction, closed))
       )
     close
   })
 
 # A Bool as MySQL keeps it, an integer.
-stored := (values: Value[]): Stored[] -> [stored_of(value) for value in values]
+taken := (values: Stored[]): Taken[] -> [taken_of(value) for value in values]
 
-stored_of := (value: Value): Stored ->
+taken_of := (value: Stored): Taken ->
   return value unless value is Bool
   value then 1 else 0
 
-row_of := (row: MySQLRow): Row ->
-  Row({
+cells_of := (row: MySQLRow): Cells ->
+  Cells({
     int: (name) -> row.int(name)
     float: (name) -> row.float(name)
     text: (name) -> row.text(name)

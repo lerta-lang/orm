@@ -1,8 +1,9 @@
 # The values that a query takes.
 import serialize, Serializable, ShapeKind, WriteFailure from 'std:serialize'
+import LocalDateTime, UTCDateTime from 'std:time'
 
 ## A value of a column, as the formulas of the queries take it from outside them.
-export type Value = (Int | Float | String | Bool)?
+export type Value = (Int | Float | String | Bool | UTCDateTime | LocalDateTime)?
 
 ## The columns that a Partial of a row's fields gives, by their names, in their order.
 export columns_of := <P: Serializable>(changes: P): (String, Value)[] ->
@@ -22,7 +23,8 @@ class ColumnWriter
   write_float := (value: Float, kind: ShapeKind) -> @put value
   write_string := (value: String, kind: ShapeKind) -> @put value
   write_binary := (value: Binary): void -> @refuse()
-  write_datetime := (seconds: Float, kind: ShapeKind): void -> @refuse()
+  write_datetime := (seconds: Float, kind: ShapeKind) ->
+    @put kind == UTC_DATETIME then UTCDateTime.at(seconds) else LocalDateTime.at(seconds)
   begin_list := (kind: ShapeKind): void -> @refuse()
   next_item := (): void -> @refuse()
   end_list := (): void -> @refuse()
@@ -42,4 +44,6 @@ export kind_of_value := (value: Value): String? ->
     when Float then 'Float'
     when String then 'String'
     when Bool then 'Bool'
+    when UTCDateTime then 'UTCDateTime'
+    when LocalDateTime then 'LocalDateTime'
     else nil

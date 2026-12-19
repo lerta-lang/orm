@@ -32,7 +32,7 @@ export struct TableSource
 export struct SchemaError: Error
   message: String
 
-SCALARS := ['Int', 'Float', 'Bool', 'String']
+SCALARS := ['Int', 'Float', 'Bool', 'String', 'UTCDateTime', 'LocalDateTime']
 
 # Lerta's keywords, which no name of the generated code can be.
 KEYWORDS := Set(

@@ -1,40 +1,43 @@
 # The connection of the queries to SQLite, with the package that opens it.
-import Connection, Row from '../src/connection'
+import Cells, Connection, connection_by, Driver, Stored from '../src/connection'
 import SQLITE from '../src/dialect'
-import Value from '../src/values'
-import Row as SQLiteRow, SQLite, Transaction, Value as Stored from 'sqlite'
+import offset_of from '../src/time'
+import Row as SQLiteRow, SQLite, Transaction, Value as Taken from 'sqlite'
 export OpenMode, SQLite, SQLiteError from 'sqlite'
 
-## The connection of the queries to the database, as `Schema(connection_of(SQLite.open('app.db')))`.
-export connection_of := (database: SQLite): Connection -> connected(database, -> database.close())
+## The connection of the queries to the database, as
+## `Schema(await connection_of(SQLite.open('app.db')))`, whose times are kept at the offset from
+## UTC of `time_zone`, as `+09:00`.
+export connection_of := (database: SQLite, time_zone = '+00:00'): Promise<Connection> ->
+  offset := offset_of(time_zone)
+  connection_by(connected(database, -> database.close()), offset)
 
 # Of the database or of a transaction, which closes with its body.
-connected := (database: SQLite | Transaction, close: () -> void): Connection ->
-  Connection({
+connected := (database: SQLite | Transaction, close: () -> void): Driver ->
+  Driver({
     dialect: SQLITE
-    query: (sql, values) -> [row_of(row) for row in database.query(sql, stored(values))]
-    execute: (sql, values) -> database.execute(sql, stored(values))
+    query: (sql, values) -> [cells_of(row) for row in database.query(sql, taken(values))]
+    execute: (sql, values) -> database.execute(sql, taken(values))
     insert: (sql, values) ->
-      database.execute sql, stored(values)
+      database.execute sql, taken(values)
       database.last_insert_id()
     transaction: (body) ->
       await database.transaction((transaction) ->
-        await body(
-          connected(transaction, -> throw ValueError('a transaction closes with its body'))
-        )
+        closed := (): void -> throw ValueError('a transaction closes with its body')
+        await body(connected(transaction, closed))
       )
     close
   })
 
 # A Bool as SQLite keeps it, an integer.
-stored := (values: Value[]): Stored[] -> [stored_of(value) for value in values]
+taken := (values: Stored[]): Taken[] -> [taken_of(value) for value in values]
 
-stored_of := (value: Value): Stored ->
+taken_of := (value: Stored): Taken ->
   return value unless value is Bool
   value then 1 else 0
 
-row_of := (row: SQLiteRow): Row ->
-  Row({
+cells_of := (row: SQLiteRow): Cells ->
+  Cells({
     int: (name) -> row.int(name)
     float: (name) -> row.float(name)
     text: (name) -> row.text(name)

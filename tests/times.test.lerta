@@ -1,0 +1,210 @@
+import DATABASES, Database from './databases'
+import Event, Schema from './generated/times'
+import Connection from '../src/connection'
+import local_of, utc_of from '../src/time'
+import assert_rejects, assert_throws, describe, test from 'std:test'
+import LocalDateTime, UTCDateTime from 'std:time'
+
+JST := 9 * 3600
+
+opened := (database: Database, time_zone: String): Promise<(Connection, Schema)> ->
+  connection := await database.open('times', time_zone)
+  db := Schema(connection)
+  await db.create_tables()
+  (connection, db)
+
+utc := (hour: Int, second = 0.0) -> UTCDateTime.of(2026, 12, 20, hour: hour, second: second)!
+
+# The text of the column as the database writes it, with PostgreSQL's offset after it.
+kept := (connection: Connection, column: String) ->
+  (await connection.query("SELECT #{column} AS t FROM events", []))[0].text('t')!
+
+local := (year: Int, month: Int, day: Int, hour: Int, second: Float, offset: Int) ->
+  LocalDateTime({ year, month, day, hour, minute: 0, second, offset })
+
+for database in DATABASES
+  describe database.name, ->
+    describe 'a time', ->
+      test 'is kept in UTC by default, to the microsecond', ->
+        (connection, db) := await opened(database, '+00:00')
+        await db.events.insert({ name: 'a', starts_at: utc(3, 1.25) })
+        assert (await db.events.first())?.starts_at == utc(3, 1.25)
+        assert (await kept(connection, 'starts_at')).starts_with('2026-12-20 03:00:01.25')
+
+      test 'is kept at the offset of the time zone, and read in local time as a LocalDateTime', ->
+        (connection, db) := await opened(database, '+09:00')
+        ends_at := LocalDateTime({
+          year: 2026, month: 12, day: 20, hour: 12, minute: 0, second: 30.5, offset: JST
+        })
+        await db.events.insert({ name: 'a', starts_at: utc(3), ends_at })
+        assert (await kept(connection, 'starts_at')).starts_with('2026-12-20 12:00:00')
+        assert (await kept(connection, 'ends_at')).starts_with('2026-12-20 12:00:30.5')
+        event := (await db.events.first())!
+        assert event.starts_at == utc(3)
+        assert event.ends_at == LocalDateTime.at(ends_at.time())
+
+      test 'of another offset is kept as the same time at the time zone', ->
+        (connection, db) := await opened(database, '+09:00')
+        ends_at := LocalDateTime({
+          year: 2026, month: 12, day: 20, hour: 3, minute: 0, second: 0.0, offset: 0
+        })
+        await db.events.insert({ name: 'a', starts_at: utc(3), ends_at })
+        assert (await kept(connection, 'ends_at')).starts_with('2026-12-20 12:00:00')
+        read := (await db.events.first())!.ends_at!
+        assert read == LocalDateTime.at(ends_at.time())
+
+      test 'is rounded to the microsecond', ->
+        (_, db) := await opened(database, '+00:00')
+        await db.events.insert({ name: 'a', starts_at: utc(3, 1.0000004) })
+        await db.events.insert({ name: 'b', starts_at: utc(3, 1.9999996) })
+        events := await db.events.order_by(.name).all()
+        assert [e.starts_at for e in events] == [utc(3, 1.0), utc(3, 2.0)]
+
+      test 'is rounded up to the next day', ->
+        (connection, db) := await opened(database, '+00:00')
+        last := UTCDateTime.of(2026, 12, 31, hour: 23, minute: 59, second: 59.9999996)!
+        await db.events.insert({ name: 'a', starts_at: last })
+        assert (await kept(connection, 'starts_at')).starts_with('2027-01-01 00:00:00')
+        assert (await db.events.first())?.starts_at == UTCDateTime.of(2027, 1, 1)!
+
+      test 'keeps its microseconds in the year 9999, and before 1970', ->
+        (_, db) := await opened(database, '-03:30')
+        late :=
+          UTCDateTime({ year: 9999, month: 12, day: 30, hour: 0, minute: 0, second: 1.000001 })
+        early := UTCDateTime.of(1969, 12, 31, hour: 23, minute: 59, second: 59.25)!
+        await db.events.insert({ name: 'a', starts_at: late })
+        await db.events.insert({ name: 'b', starts_at: early })
+        events := await db.events.order_by(.name).all()
+        assert events[0].starts_at.second == 1.000001
+        assert events[1].starts_at == early
+
+      test 'is kept at an offset of half an hour, behind UTC or ahead of it', ->
+        for (time_zone, digits, offset) in [('+05:30', '08:30', 19800), ('-03:30', '23:30', -12600)]
+          (connection, db) := await opened(database, time_zone)
+          await db.events.insert({ name: 'a', starts_at: utc(3), ends_at: utc(3).to_local() })
+          kept_text := await kept(connection, 'ends_at')
+          assert kept_text.starts_with("2026-12-#{offset > 0 then '20' else '19'} #{digits}:00")
+          event := (await db.events.first())!
+          assert event.starts_at == utc(3)
+          assert event.ends_at == utc(3).to_local()
+
+      test 'is written and read in a transaction', ->
+        (_, db) := await opened(database, '+09:00')
+        await db.transaction((tx) ->
+          await tx.events.insert({ name: 'a', starts_at: utc(3) })
+          assert (await tx.events.first())?.starts_at == utc(3)
+        )
+        assert await db.events.where(.starts_at == utc(3)).count() == 1
+
+      test 'is updated, of either calendar, and to nil', ->
+        (connection, db) := await opened(database, '+09:00')
+        await db.events.insert({ name: 'a', starts_at: utc(1) })
+        await db.events.update({ starts_at: utc(3, 0.5), ends_at: local(2026, 12, 20, 3, 0.0, 0) })
+        assert (await kept(connection, 'ends_at')).starts_with('2026-12-20 12:00:00')
+        event := (await db.events.first())!
+        assert event.starts_at == utc(3, 0.5)
+        assert event.ends_at == LocalDateTime.at(utc(3).time())
+        await db.events.update({ ends_at: local(2026, 12, 20, 15, 0.0, JST) })
+        assert (await kept(connection, 'ends_at')).starts_with('2026-12-20 15:00:00')
+        await db.events.update({ ends_at: nil })
+        assert (await db.events.first())?.ends_at == nil
+
+      test 'is kept at the offsets farthest from UTC', ->
+        for time_zone in ['+14:00', '-13:59']
+          (_, db) := await opened(database, time_zone)
+          await db.events.insert({ name: 'a', starts_at: utc(3) })
+          assert (await db.events.first())?.starts_at == utc(3)
+        (_, db) := await opened(database, '+14:00')
+        late := UTCDateTime.of(9999, 12, 31, hour: 12)!
+        refused :=
+          ValueError("a time of a column is of a year of 1000 to 9999 at +14:00, not #{late}")
+        await assert_rejects(refused, db.events.insert({ name: 'a', starts_at: late }))
+
+      test 'refuses a year outside 1000 to 9999', ->
+        (_, db) := await opened(database, '+00:00')
+        early := UTCDateTime.of(999, 12, 31)!
+        refused :=
+          ValueError("a time of a column is of a year of 1000 to 9999 at +00:00, not #{early}")
+        await assert_rejects(refused, db.events.insert({ name: 'a', starts_at: early }))
+
+    describe 'a condition of times', ->
+      test 'compares, takes a range and a list, orders, and reads nil', ->
+        (_, db) := await opened(database, '+09:00')
+        for hour in [1, 2, 3]
+          await db.events.insert({ name: "e#{hour}", starts_at: utc(hour) })
+        names := (events: Event[]) -> [e.name for e in events]
+        assert
+          names(await db.events.where(.starts_at > utc(1)).order_by(.name).all()) == ['e2', 'e3']
+        assert await db.events.where(.starts_at in utc(1)..utc(3)).count() == 2
+        assert await db.events.where(.starts_at in [utc(2), utc(9)]).count() == 1
+        assert names(await db.events.order_by_desc(.starts_at).all()) == ['e3', 'e2', 'e1']
+        assert await db.events.where(.ends_at == nil).count() == 3
+        jst := LocalDateTime({
+          year: 2026, month: 12, day: 20, hour: 11, minute: 0, second: 0.0, offset: JST
+        })
+        assert await db.events.where(.starts_at == jst.to_utc()).count() == 1
+
+      test 'of LocalDateTimes takes a range and a list', ->
+        (_, db) := await opened(database, '+09:00')
+        for hour in [10, 11, 12]
+          await db.events.insert({
+            name: "e#{hour}"
+            starts_at: utc(3)
+            ends_at: local(2026, 12, 20, hour, 0.0, JST)
+          })
+        first := local(2026, 12, 20, 10, 0.0, JST)
+        last := local(2026, 12, 20, 12, 0.0, JST)
+        assert await db.events.where(.ends_at else last in first..last).count() == 2
+        listed: LocalDateTime?[] = [local(2026, 12, 20, 2, 0.0, 0)]
+        assert await db.events.where(.ends_at in listed).count() == 1
+        assert await db.events.where(.ends_at == first).count() == 1
+        utc_first := local(2026, 12, 20, 1, 0.0, 0)
+        assert await db.events.where(.ends_at else first >= utc_first).count() == 3
+        assert await db.events.where(.ends_at != utc_first).count() == 2
+        none: LocalDateTime?[]
+        assert await db.events.where(.ends_at in none).count() == 0
+
+describe 'the text of a time', ->
+  test 'is read of the forms of the databases and of ISO 8601', ->
+    three := utc(3)
+    for text in [
+      '2026-12-20 03:00:00'
+      '2026-12-20 12:00:00+09'
+      '2026-12-20 03:00:00+00:00:00'
+      '2026-12-20T03:00:00Z'
+      '2026-12-19 23:30:00.000000-03:30'
+    ]
+      assert utc_of(text, 0) == three
+    assert local_of('2026-12-20 12:00:00', JST) == LocalDateTime.at(three.time())
+    assert utc_of('0000-00-00 00:00:00', 0) == nil
+    assert utc_of('2026-12-20 03:00:00.5', 0) == utc(3, 0.5)
+    for text in [
+      '2026-12-20'
+      '2026-12-20 03:00:00.'
+      '20/12/2026 03:00:00'
+      '2026-12-20 03:00:00.1234567'
+      '2026-12-20 03:00:00+09:00:00:00'
+      '2026-12-20 03:00:00+9'
+      '2026-12-20 03:00:00+'
+      'infinity'
+    ]
+      assert_throws ValueError("no time of a column: #{text}"), -> utc_of(text, 0)
+
+describe 'a time zone', ->
+  test 'is an offset of the hours and the minutes that MySQL takes', ->
+    for time_zone in ['+14:00', '-13:59', '-00:00']
+      await DATABASES[0].open('times', time_zone)
+    for time_zone in ['+9:00', '+14:30', '-14:00', 'Z', '+09:60', '+0900']
+      refused := ValueError
+        "a time zone is an offset from UTC of -13:59 to +14:00, as +09:00, not #{time_zone}"
+      await assert_rejects(refused, DATABASES[0].open('times', time_zone))
+
+for database in DATABASES
+  if database.name != 'SQLite'
+    describe "#{database.name} session", ->
+      test 'is of the time zone', ->
+        (connection, _) := await opened(database, '+09:00')
+        mysql := 'SELECT TIMESTAMPDIFF(MINUTE, UTC_TIMESTAMP(), NOW()) AS minutes'
+        postgres := 'SELECT (EXTRACT(TIMEZONE FROM now()) / 60)::bigint AS minutes'
+        sql := database.name == 'MySQL' then mysql else postgres
+        assert (await connection.query(sql, []))[0].int('minutes') == 540

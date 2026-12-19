@@ -19,6 +19,7 @@ table people: Person
 - `table <name>: <Row>` names the table and the type of its rows. Each row has the column `id`, an integer that the database gives the rows it inserts.
 - A field is a column of `Int`, `Float`, `Bool` or `String`, a `TEXT`, a `VARCHAR(255)` of MySQL, so that an index there can hold it, or `String(n)`, a `VARCHAR(n)`, whose length SQLite does not check; `?` lets it be NULL, and `unique` makes it unique. In MySQL a String of no length holds 255 characters, and no type of text yet holds more than a row does, of 65535 bytes at most, all its columns together; an index is of 3072 bytes at most, 4 bytes a character of a String, so that it holds three Strings of no length together, or one `String(768)`.
 - Text compares and orders by its code points, as Lerta's does: its columns are of a binary collation in MySQL and PostgreSQL.
+- A field of `UTCDateTime` or `LocalDateTime` of std:time is a time, a `TEXT` of SQLite, a `DATETIME(6)` of MySQL and a `timestamptz` of PostgreSQL, kept to the microsecond at the offset of the connection's time zone (see [Times](#times)).
 - A field of a row type is a relation: the row belongs to one of that table, by the column `<field>_id`, a foreign key. The other table has many of the rows, named as their table, or `<table>_of_<field>` where the table has two fields of that row type, a relation to itself included.
 - `index (a, b)` and `unique (a, b)` index the columns together, a relation by its column. An index is named `<table>__<column>...__index` or `__unique`, of 63 bytes at most.
 - `#` begins a comment.
@@ -33,7 +34,7 @@ import connection_of, SQLite from 'orm/sqlite'
 
 database := SQLite.open('app.db')
 database.execute('PRAGMA foreign_keys = ON')  # SQLite checks the foreign keys only so
-db := Schema(connection_of(database))
+db := Schema(await connection_of(database))
 await db.create_tables()
 core := await db.teams.insert({ name: 'core' })
 await db.people.insert({ name: 'ann', age: 30, team_id: core.id })
@@ -50,9 +51,11 @@ The connection is of the module of the database, which gives its package's class
 
 | Module | |
 |---|---|
-| `orm/sqlite` | `connection_of(database: SQLite)`, with `SQLite`, `OpenMode` and `SQLiteError` of [sqlite](../sqlite) |
-| `orm/mysql` | `connection_of(database: MySQL)`, with `MySQL` and `MySQLError` of [mysql](../mysql): `connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app'))` |
-| `orm/postgres` | `connection_of(database: PostgreSQL)`, with `PostgreSQL` and `PostgreSQLError` of [pg](../pg) |
+| `orm/sqlite` | `connection_of(database: SQLite, time_zone = '+00:00')`, with `SQLite`, `OpenMode` and `SQLiteError` of [sqlite](../sqlite) |
+| `orm/mysql` | `connection_of(database: MySQL, time_zone = '+00:00')`, with `MySQL` and `MySQLError` of [mysql](../mysql): `await connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app'))` |
+| `orm/postgres` | `connection_of(database: PostgreSQL, time_zone = '+00:00')`, with `PostgreSQL` and `PostgreSQLError` of [pg](../pg) |
+
+`connection_of` gives a `Promise` of the connection, SQLite's too, whose times are at the offset from UTC of `time_zone` (see [Times](#times)).
 
 For each table, it gives:
 
@@ -103,6 +106,18 @@ A condition is written in Lerta and computed in SQL:
 - An `Int` that overflows becomes a REAL in SQLite, and fails the statement in MySQL and PostgreSQL.
 - SQLite ends text at a NUL character for its length and its patterns, so that `starts_with` and `ends_with` of text that holds one may not be Lerta's.
 - Anything else, as a method of a String, throws a `FormulaError` when `where` or `order_by` takes it.
+
+## Times
+
+A database keeps a time as the date and the time of day at the offset of the connection's time zone, `2026-12-20 12:00:00.000000` at `+09:00`, as a database of times of JST keeps them:
+
+- A time is written at the offset, rounded to the microsecond: a `LocalDateTime` of another offset is the same time at the offset. A year outside 1000 to 9999 at the offset, the years of MySQL, is a `ValueError` on every database.
+- A time is read as the same time in UTC, or in the program's local time, as std:time's `LocalDateTime` is, so that a program whose time zone is the connection's reads the date and the time of day that the database keeps: a program of times of JST runs with `TZ=Asia/Tokyo`. MySQL's date of zeros, `0000-00-00`, is read as nil, which a column without `?` cannot be, and a time that no `UTCDateTime` is, as PostgreSQL's `infinity`, or of a year outside 1000 to 9999, is a `ValueError`.
+- MySQL's and PostgreSQL's session is of the time zone too, so that their `NOW()` agrees with it, and a MySQL `TIMESTAMP` column that another program made too. SQLite's `datetime('now')` stays of UTC.
+- SQLite compares the text of times, so that a time that another program wrote in another form, as `2026-12-20 12:00:00` without the microseconds or `2026-12-20T12:00:00Z`, compares and orders apart from those of the queries, though it is read.
+- `update` takes a time as std:serialize writes it, as the seconds since the epoch, a Float, which holds its microseconds until 2242, and `insert` takes it as it is.
+- The session's time zone is set when the connection is made, so that a statement that resets the session, as PostgreSQL's `DISCARD ALL`, leaves times of no offset read at another.
+- A time zone is an offset of MySQL's, `-13:59` to `+14:00`, not a name, as std:time knows of no other than local time.
 
 ## Tests
 

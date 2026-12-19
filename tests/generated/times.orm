@@ -1,0 +1,5 @@
+table events: Event
+  name: String
+  starts_at: UTCDateTime
+  ends_at: LocalDateTime?
+  index (starts_at)
