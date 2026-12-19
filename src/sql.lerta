@@ -1,22 +1,13 @@
 # The SQL of a formula: the condition or the value that it computes of a row of a table.
 import Dialect from './dialect'
+import fail, Fragment, joined from './fragment'
+import listed, within_list from './list'
 import Table from './model'
-import Value from './values'
-import encode_json from 'std:json'
-import INFINITY from 'std:math'
+import kind_of_value, Value from './values'
 import
   BinaryOperation, Formula, Function, Member, MethodCall, Otherwise, Outside, OutsideList,
   Parameter, Term, UnaryOperation, Within
 from 'std:formula'
-
-## A part of a statement: its SQL and the values of its `?`s, in their order.
-export struct Fragment
-  sql: String
-  values: Value[] = []
-
-## A formula that a query cannot compute in SQL.
-export struct FormulaError: Error
-  message: String
 
 ## The fragment of the formula of one parameter, a row of `table` named `alias` in the statement.
 export fragment_of := <F>(
@@ -75,7 +66,7 @@ class Translation
       when Outside then Fragment({ sql: '?', values: [@outside[term.index]] })
       when OutsideList
         values := @outside_lists[term.index]
-        listed(@dialect, values, kind_of_values(values) else 'Int')
+        listed(@dialect, values, nil)
       when UnaryOperation
         operand := @sql(term.operand, scope)
         sql :=
@@ -109,7 +100,7 @@ class Translation
       { operator } := term
       left := @sql(term.left, scope)
       if operator == 'in'
-        return @within_list(term, left, scope)
+        return @within(term, left, scope)
       if operator in ['==', '!=']
         if compared := @compared_with_nil(term, scope)
           test := operator == '==' then 'IS NULL' else 'IS NOT NULL'
@@ -136,24 +127,12 @@ class Translation
     is_nil := (term: Term) -> term is Outside and @outside[term.index] == nil
 
     # `in` of a list outside the formula, or of a text, which holds the other.
-    within_list := (term: BinaryOperation, left: Fragment, scope: Map<String, Bound>): Fragment ->
-      unless term.right is OutsideList
-        right := @sql(term.right, scope)
-        return
-          sql: @dialect.contains(right.sql, left.sql)
-          values: [right.values..., left.values...]
-      values := @outside_lists[term.right.index]
-      kind := @kind_of(term.left, scope) else kind_of_values(values) else 'Int'
-      list := listed(@dialect, values, kind)
-
-      # The list leaves nil out, so NULL, in no list, is tested apart.
-      nil_listed :=
-        values.any((value) -> value == nil) then @dialect.true_sql else @dialect.false_sql
-      within := "#{left.sql} IN #{list.sql}"
-      Fragment({
-        sql: "(CASE WHEN #{left.sql} IS NULL THEN #{nil_listed} ELSE #{within} END)"
-        values: [left.values..., left.values..., list.values...]
-      })
+    within := (term: BinaryOperation, left: Fragment, scope: Map<String, Bound>): Fragment ->
+      if term.right is OutsideList
+        values := @outside_lists[term.right.index]
+        return within_list(@dialect, left, @kind_of(term.left, scope), values)
+      right := @sql(term.right, scope)
+      { sql: @dialect.contains(right.sql, left.sql), values: [right.values..., left.values...] }
 
     templated := (left: Fragment, right: Fragment, write: (String, String) -> String) ->
       Fragment({ sql: write(left.sql, right.sql), values: [left.values..., right.values...] })
@@ -245,44 +224,3 @@ class Translation
     next_alias := ->
       @subqueries += 1
       "#{@prefix}_#{@subqueries}"
-
-# The fragments joined by the separators in turn, in parentheses.
-joined := (parts: Fragment[], separators: String...) ->
-  var sql = parts[0].sql
-  for separator at index in separators
-    sql += separator + parts[index + 1].sql
-  Fragment({ sql: "(#{sql})", values: [value for part in parts for value in part.values] })
-
-fail := (what: String) -> throw FormulaError("SQL cannot compute #{what}")
-
-## A list of values as one parameter, of the column type of the kind, as the dialect unpacks it.
-export listed := (dialect: Dialect, values: Value[], kind: String): Fragment ->
-  Fragment({
-    sql: dialect.list(kind)
-    values: ["[#{[json_of(value) for value in values].join(',')}]"]
-  })
-
-kind_of_values := (values: Value[]) ->
-  for value in values
-    return kind if kind := kind_of_value(value)
-  nil
-
-kind_of_value := (value: Value) ->
-  case value
-    when Int then 'Int'
-    when Float then 'Float'
-    when String then 'String'
-    when Bool then 'Bool'
-    else nil
-
-json_of := (value: Value): String ->
-  case value
-    when Int then encode_json(value)
-    when Float
-      if value == INFINITY or value == -INFINITY
-        fail "the Float #{value} in a list, which JSON cannot hold"
-      encode_json(value)
-    when String then encode_json(value)
-    when Bool
-      value then '1' else '0'
-    else 'null'

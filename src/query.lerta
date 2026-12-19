@@ -1,7 +1,9 @@
 # A query of the rows of a table, which the generated queries of each table build on.
 import Connection, Row from './connection'
 import Table from './model'
-import Fragment, fragment_of, listed from './sql'
+import Fragment from './fragment'
+import listed from './list'
+import fragment_of from './sql'
 import Value from './values'
 import Formula from 'std:formula'
 

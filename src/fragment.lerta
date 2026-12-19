@@ -1,0 +1,21 @@
+# The parts of a statement, and the error of a formula that SQL cannot compute.
+import Value from './values'
+
+## A part of a statement: its SQL and the values of its `?`s, in their order.
+export struct Fragment
+  sql: String
+  values: Value[] = []
+
+## A formula that a query cannot compute in SQL.
+export struct FormulaError: Error
+  message: String
+
+## The fragments joined by the separators in turn, in parentheses.
+export joined := (parts: Fragment[], separators: String...): Fragment ->
+  var sql = parts[0].sql
+  for separator at index in separators
+    sql += separator + parts[index + 1].sql
+  Fragment({ sql: "(#{sql})", values: [value for part in parts for value in part.values] })
+
+## Throws the FormulaError that SQL cannot compute `what`.
+export fail := (what: String): never -> throw FormulaError("SQL cannot compute #{what}")

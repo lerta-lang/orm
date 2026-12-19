@@ -1,0 +1,46 @@
+# The SQL of a list of values from outside a formula, as one parameter.
+import Dialect from './dialect'
+import fail, Fragment from './fragment'
+import kind_of_value, Value from './values'
+import encode_json from 'std:json'
+import INFINITY from 'std:math'
+
+## The list as one parameter, of the column type of `kind`, or else of its first value that has
+## one, or Int.
+export listed := (dialect: Dialect, values: Value[], kind: String?): Fragment ->
+  Fragment({
+    sql: dialect.list(kind else kind_of_values(values) else 'Int')
+    values: ["[#{[json_of(value) for value in values].join(',')}]"]
+  })
+
+## Whether the value of `left` is in the list, of a kind as `listed` takes it.
+export within_list := (
+  dialect: Dialect, left: Fragment, kind: String?, values: Value[]
+): Fragment ->
+  list := listed(dialect, values, kind)
+
+  # The list leaves nil out, so NULL, in no list, is tested apart.
+  nil_listed := values.any((value) -> value == nil) then dialect.true_sql else dialect.false_sql
+  within := "#{left.sql} IN #{list.sql}"
+  Fragment({
+    sql: "(CASE WHEN #{left.sql} IS NULL THEN #{nil_listed} ELSE #{within} END)"
+    values: [left.values..., left.values..., list.values...]
+  })
+
+# The kind of the first value that has one.
+kind_of_values := (values: Value[]) ->
+  for value in values
+    return kind if kind := kind_of_value(value)
+  nil
+
+json_of := (value: Value): String ->
+  case value
+    when Int then encode_json(value)
+    when Float
+      if value == INFINITY or value == -INFINITY
+        fail "the Float #{value} in a list, which JSON cannot hold"
+      encode_json(value)
+    when String then encode_json(value)
+    when Bool
+      value then '1' else '0'
+    else 'null'

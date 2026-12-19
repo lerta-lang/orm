@@ -2,7 +2,7 @@
 export Column, Index, Relation, Table from './src/model'
 export Connection, Row from './src/connection'
 export Query from './src/query'
-export Fragment, FormulaError from './src/sql'
+export Fragment, FormulaError from './src/fragment'
 export columns_of, Value from './src/values'
 export by_id, grouped, ids_of, lookup, required from './src/loading'
 export create_statements from './src/ddl'

@@ -34,3 +34,12 @@ class ColumnWriter
   private
     put := (value: Value) -> @columns.push (@key!, value)
     refuse := -> throw ValueError("a column of #{@key else 'no name'} is no scalar")
+
+## The name in Lerta of the value's scalar type, or nil for nil.
+export kind_of_value := (value: Value): String? ->
+  case value
+    when Int then 'Int'
+    when Float then 'Float'
+    when String then 'String'
+    when Bool then 'Bool'
+    else nil
