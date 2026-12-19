@@ -1,3 +1,5 @@
+import Fragment, spliced from './fragment'
+
 # What SQL a database reads apart from the others, by which the queries and the tables are written
 # for it.
 
@@ -36,8 +38,17 @@ export struct Dialect
   # `/` of integers, which truncates.
   int_divide: String
 
-  # Whether the text holds the other: `in` of texts.
-  contains: (String, String) -> String
+  # The position of the first character of a text in another, from 1, or 0 where it is not there:
+  # that of an empty text is 1.
+  position: (String, String) -> String
+
+  # Whether the text starts with a prefix from outside: by a pattern of LIKE or GLOB, which an
+  # index finds the rows of, as it finds none of a position.
+  starts_with: (Fragment, String) -> Fragment
+
+  # Whether the text ends with the other. Both are written twice in the SQL, with their values,
+  # so that a subquery among them runs twice, as SQL names no value of an expression.
+  ends_with: (Fragment, Fragment) -> Fragment
 
   # The values of a list given as one parameter, a JSON array, of the column type: a parameter
   # each would meet the database's limit of them.
@@ -66,8 +77,23 @@ export SQLITE: Dialect =
   differs: (left, right) -> "(#{left} IS NOT #{right})"
   joined: (left, right) -> "(#{left} || #{right})"
   int_divide: '/'
-  contains: (text, part) -> "(instr(#{text}, #{part}) > 0)"
+  position: (text, part) -> "instr(#{text}, #{part})"
+
+  # GLOB, as LIKE ignores the case of ASCII letters.
+  starts_with: (text, prefix) ->
+    escaped := prefix.replace('[', '[[]').replace('*', '[*]').replace('?', '[?]')
+    spliced(['(', text, ' GLOB ', Fragment({ sql: '?', values: ["#{escaped}*"] }), ')'])
+  ends_with: (text, part) ->
+    start := spliced(['max(length(', text, ') - length(', part, ') + 1, 1)'])
+    spliced(['(substr(', text, ', ', start, ') = ', part, ')'])
   list: (_) -> '(SELECT value FROM json_each(?) WHERE value IS NOT NULL)'
+
+# LIKE by `!`, which escapes the wildcards and itself, as a backslash would need escaping of its own
+# in a string of MySQL.
+liked := (text: Fragment, prefix: String) ->
+  escaped := prefix.replace('!', '!!').replace('%', '!%').replace('_', '!_')
+  pattern := Fragment({ sql: '?', values: ["#{escaped}%"] })
+  spliced(['(', text, ' LIKE ', pattern, " ESCAPE '!')"])
 
 MYSQL_TYPES :=
   Map([('Int', 'BIGINT'), ('Float', 'DOUBLE'), ('String', 'VARCHAR(255)'), ('Bool', 'BOOLEAN')])
@@ -88,7 +114,9 @@ export MYSQL: Dialect =
   differs: (left, right) -> "(NOT (#{left} <=> #{right}))"
   joined: (left, right) -> "CONCAT(#{left}, #{right})"
   int_divide: 'DIV'
-  contains: (text, part) -> "(INSTR(#{text}, #{part}) > 0)"
+  position: (text, part) -> "INSTR(#{text}, #{part})"
+  starts_with: liked
+  ends_with: (text, part) -> spliced(['(RIGHT(', text, ', CHAR_LENGTH(', part, ')) = ', part, ')'])
   # A list's text is of any length, as JSON_TABLE makes a longer value of a column NULL.
   list: (type) ->
     column := type == 'String' then "LONGTEXT#{MYSQL_BINARY}" else MYSQL_TYPES[type]!
@@ -113,7 +141,9 @@ export POSTGRES: Dialect =
   differs: (left, right) -> "(#{left} IS DISTINCT FROM #{right})"
   joined: (left, right) -> "(#{left} || #{right})"
   int_divide: '/'
-  contains: (text, part) -> "(strpos(#{text}, #{part}) > 0)"
+  position: (text, part) -> "strpos(#{text}, #{part})"
+  starts_with: liked
+  ends_with: (text, part) -> spliced(['(right(', text, ', length(', part, ')) = ', part, ')'])
   list: (type) ->
     elements := 'jsonb_array_elements_text(?::jsonb) AS value'
     collation := type == 'String' then POSTGRES_BINARY else ''

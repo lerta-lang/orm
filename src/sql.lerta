@@ -48,6 +48,8 @@ OPERATORS := Map(
 
 ARITHMETIC := ['+', '-', '*', '/', '%']
 
+TEXT_METHODS := ['contains', 'starts_with', 'ends_with']
+
 class Translation
   args
     dialect: Dialect
@@ -131,8 +133,25 @@ class Translation
       if term.right is OutsideList
         values := @outside_lists[term.right.index]
         return within_list(@dialect, left, @kind_of(term.left, scope), values)
-      right := @sql(term.right, scope)
-      { sql: @dialect.contains(right.sql, left.sql), values: [right.values..., left.values...] }
+      @positioned(@sql(term.right, scope), left, '> 0')
+
+    # `contains`, `starts_with` and `ends_with` of a text.
+    text_method := (call: MethodCall, scope: Map<String, Bound>): Fragment ->
+      text := @sql(call.object, scope)
+      argument := call.arguments[0]
+      case call.name
+        when 'contains' then @positioned(text, @sql(argument, scope), '> 0')
+        when 'starts_with'
+          if argument is Outside
+            if prefix := @outside[argument.index] as String?
+              return @dialect.starts_with(text, prefix)
+          @positioned(text, @sql(argument, scope), '= 1')
+        else @dialect.ends_with(text, @sql(argument, scope))
+
+    # Whether the position of the part in the text passes the test.
+    positioned := (text: Fragment, part: Fragment, test: String): Fragment ->
+      sql := "(#{@dialect.position(text.sql, part.sql)} #{test})"
+      { sql, values: [text.values..., part.values...] }
 
     templated := (left: Fragment, right: Fragment, write: (String, String) -> String) ->
       Fragment({ sql: write(left.sql, right.sql), values: [left.values..., right.values...] })
@@ -152,8 +171,10 @@ class Translation
       sql := "(SELECT #{alias}.#{@identifier(name)} FROM #{from} WHERE #{alias}.id = #{key.sql})"
       { key..., sql }
 
-    # `any` and `count` of the rows that a row has many of.
+    # `any` and `count` of the rows that a row has many of, and the methods of a text.
     method_call := (call: MethodCall, scope: Map<String, Bound>): Fragment ->
+      if call.name in TEXT_METHODS and @kind_of(call.object, scope) == 'String'
+        return @text_method(call, scope)
       owner := call.object as Member else fail("the method #{call.name} of a value")
       relation := @table_of(owner.object, scope).has_many.find((each) -> each.name == owner.name)
       found := relation else fail("the method #{call.name} of #{owner.name}, which is no relation")

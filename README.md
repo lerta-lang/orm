@@ -89,7 +89,10 @@ A condition is written in Lerta and computed in SQL:
 | `.age / 2`, of integers | `/`, `DIV` of MySQL, which truncates |
 | `.age in 18..65`, `.age in 18..=65` | `>= AND <`, `BETWEEN` |
 | `.id in ids`, of an array | `IN` of the array as one parameter of JSON, as a database takes some thousands of parameters at most |
-| `'x' in .name`, of text | `instr`, `INSTR` of MySQL, `strpos` of PostgreSQL |
+| `'x' in .name`, `.name.contains('x')` | `instr`, `INSTR` of MySQL, `strpos` of PostgreSQL |
+| `.name.starts_with('a')`, of a prefix from outside | `GLOB` of SQLite, as its `LIKE` ignores the case of ASCII, and `LIKE` of the others, by a pattern that escapes the wildcards, so that an index finds the rows |
+| `.name.starts_with(t.code)`, of another prefix | a position of 1, by `instr`, `INSTR` or `strpos`, which no index finds the rows of |
+| `.name.ends_with('z')` | the end of the text, of the length of the other, by `substr`, `RIGHT` of MySQL, `right` of PostgreSQL |
 | `.email else 'none'` | `COALESCE` |
 | `.team?.name` | a subquery of the row it belongs to |
 | `.people.any(.age < 18)`, `.people.count()` | `EXISTS`, `COUNT(*)` of the rows it has many of |
@@ -98,6 +101,7 @@ A condition is written in Lerta and computed in SQL:
 - What reads no row is computed where the query is written, and passed as a parameter.
 - As in SQL, `/` and `%` by 0 give NULL, which no comparison holds of, but in PostgreSQL, which fails the statement.
 - An `Int` that overflows becomes a REAL in SQLite, and fails the statement in MySQL and PostgreSQL.
+- SQLite ends text at a NUL character for its length and its patterns, so that `starts_with` and `ends_with` of text that holds one may not be Lerta's.
 - Anything else, as a method of a String, throws a `FormulaError` when `where` or `order_by` takes it.
 
 ## Tests

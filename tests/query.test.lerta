@@ -1,6 +1,7 @@
 import DATABASES, Database from './databases'
-import Schema from './generated/schema'
-import FormulaError from '../exports'
+import Schema, TeamRef from './generated/schema'
+import FormulaError, Value from '../exports'
+import Formula from 'std:formula'
 import PostgreSQLError from '../exports/postgres'
 import assert_rejects, assert_throws, describe, test from 'std:test'
 
@@ -66,8 +67,8 @@ for database in DATABASES
       test 'refuses what SQL cannot compute', ->
         db := await schema(database)
         assert_throws
-          FormulaError('SQL cannot compute the method starts_with of name, which is no relation')
-          -> db.people.where(.name.starts_with('a'))
+          FormulaError('SQL cannot compute the method trim of name, which is no relation')
+          -> db.people.where(.name.trim() == 'a')
         assert_throws
           FormulaError('SQL cannot compute the member team of people, which is no column')
           -> db.people.where(.team == nil)
@@ -77,6 +78,39 @@ for database in DATABASES
       test 'tests text in text', ->
         db := await schema(database)
         assert await db.people.where('n' in .name).count() == 1
+
+      test 'tests text by contains, starts_with and ends_with, of no wildcards', ->
+        db := await schema(database)
+        for name in ['50%_off', 'a*[b]?', 'abc', 'Ann ', 'naïve!', '!x', 'ü]', 'go😀']
+          await db.teams.insert({ name })
+        named := (formula: Formula<(TeamRef) -> Bool, Value>) ->
+          names_of(await db.teams.where(formula).order_by(.name).all())
+        all := ['!x', '50%_off', 'Ann ', 'a*[b]?', 'abc', 'core', 'go😀', 'naïve!', 'web', 'ü]']
+        assert await named(.name.starts_with('50%_')) == ['50%_off']
+        assert await named(.name.starts_with('5%')) == []
+        assert await named(.name.starts_with('a*')) == ['a*[b]?']
+        assert await named(.name.starts_with('a?')) == []
+        assert await named(.name.starts_with('[')) == []
+        assert await named(.name.starts_with('naïve!')) == ['naïve!']
+        assert await named(.name.starts_with('ann')) == []
+        assert await named(.name.starts_with('Ann ')) == ['Ann ']
+        assert await named(.name.starts_with('')) == all
+        assert await named(.name.ends_with('_off')) == ['50%_off']
+        assert await named(.name.ends_with('?')) == ['a*[b]?']
+        assert await named(.name.ends_with('Ann')) == []
+        assert await named(.name.ends_with('ïve!')) == ['naïve!']
+        assert await named(.name.ends_with('x50%_off')) == []
+        assert await named(.name.ends_with('')) == all
+        assert await named('[b]' in .name) == ['a*[b]?']
+        assert await named('%' in .name) == ['50%_off']
+        assert await named((t) -> t.name.starts_with(t.name)) == all
+        assert await named((t) -> t.name.starts_with(t.name + 'x')) == []
+        assert await named((t) -> t.name.ends_with('x' + t.name)) == []
+        assert await db.people.where(.email?.starts_with('cid') else false).count() == 1
+        assert await db.people.where(.email?.ends_with('.com') else false).count() == 1
+        assert await db.people.where(.email?.ends_with('') else false).count() == 1
+        assert await db.people.where(.team?.name.starts_with('co') else false).count() == 1
+        assert await db.people.where(.team?.name.ends_with('eb') else false).count() == 1
 
       test 'takes a list longer than a database takes parameters', ->
         db := await schema(database)
