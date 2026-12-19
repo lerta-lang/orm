@@ -1,15 +1,9 @@
 # A query of the rows of a table, which the generated queries of each table build on.
-import Row, Value as Stored from 'sqlite'
-import identifier, Table from './model'
+import Connection, Row from './connection'
+import Table from './model'
 import Fragment, fragment_of, listed from './sql'
-import stored, Value from './values'
+import Value from './values'
 import Formula from 'std:formula'
-
-## What runs the statements of the queries: a database or one of its transactions.
-export interface Connection
-  query: (String, Stored[]) -> Row[]
-  execute: (String, Stored[]) -> Int
-  last_insert_id: () -> Int
 
 # The alias of the table's rows in the statements.
 ROW := 'r'
@@ -27,22 +21,17 @@ export struct Query
 
   ## The rows of the formula's condition too.
   where := <F>(condition: Formula<F, Value>): Query ->
-    Query(@..., conditions: [@conditions..., fragment_of(condition, @table, ROW, @tables)])
+    Query(@..., conditions: [@conditions..., fragment(@, condition)])
 
   ## The rows whose column holds one of the values.
   where_in := (column: String, ids: Int[]): Query ->
-    list := listed([id for id in ids])
-    {
-      @...
-      conditions: [
-        @conditions...
-        Fragment({ sql: "#{ROW}.#{identifier(column)} IN #{list.sql}", values: list.values })
-      ]
-    }
+    list := listed(@connection.dialect, [id for id in ids], 'Int')
+    sql := "#{ROW}.#{identifier(@, column)} IN #{list.sql}"
+    { @..., conditions: [@conditions..., { list..., sql }] }
 
   ## The rows in the order of the formula's value, after those of the orders before it.
   order_by := <F>(key: Formula<F, Value>, descending: Bool): Query ->
-    order := fragment_of(key, @table, ROW, @tables)
+    order := fragment(@, key)
     sql := descending then "#{order.sql} DESC" else order.sql
     Query(@..., orders: [@orders..., Fragment({ sql, values: order.values })])
 
@@ -50,14 +39,14 @@ export struct Query
   of := (name: String): Query ->
     Query({ connection: @connection, tables: @tables, table: @tables[name]! })
 
-  rows := (): Row[] ->
-    select := Fragment("SELECT #{ROW}.* FROM #{identifier(@table.name)} #{ROW}")
-    run_query(@, [select, filter(@), order(@), window(@)])
+  rows := (): Promise<Row[]> ->
+    select := Fragment("SELECT #{ROW}.* FROM #{identifier(@, @table.name)} #{ROW}")
+    await run_query(@, [select, filter(@), order(@), window(@)])
 
-  count := (): Int ->
+  count := (): Promise<Int> ->
     ids := selected_ids(@)
-    statement := Fragment({ sql: "SELECT COUNT(*) AS count FROM (#{ids.sql})", values: ids.values })
-    run_query(@, [statement])[0].int('count')!
+    sql := "SELECT COUNT(*) AS count FROM (#{ids.sql}) AS counted"
+    (await run_query(@, [{ ids..., sql }]))[0].int('count')!
 
   ## The rows of a window of up to `count` of them, in place of the limit before it.
   limit_to := (count: Int): Query -> { @..., limit: counted(count, 'limit') }
@@ -71,25 +60,32 @@ export struct Query
     { @..., limit: limit < count then limit else count }
 
   ## Inserts a row of the columns, and gives its id.
-  insert := (columns: (String, Value)[]): Int ->
-    names := [identifier(name) for (name, _) in columns].join(', ')
+  insert := (columns: (String, Value)[]): Promise<Int> ->
+    names := [
+      for (name, _) in columns
+        identifier(@, name)
+    ].join(', ')
     marks := ['?' for _ in columns].join(', ')
-    sql := "INSERT INTO #{identifier(@table.name)} (#{names}) VALUES (#{marks})"
-    @connection.execute sql, [stored(value) for (_, value) in columns]
-    @connection.last_insert_id()
+    sql := "INSERT INTO #{identifier(@, @table.name)} (#{names}) VALUES (#{marks})"
+    statement := Fragment({ sql, values: [value for (_, value) in columns] })
+    await @connection.insert(numbered(@, statement), statement.values)
 
   ## Sets the columns of the rows, and gives how many it set.
-  update := (columns: (String, Value)[]): Int ->
+  update := (columns: (String, Value)[]): Promise<Int> ->
     return 0 if columns.is_empty()
-    sets := ["#{identifier(name)} = ?" for (name, _) in columns].join(', ')
+    sets := ["#{identifier(@, name)} = ?" for (name, _) in columns].join(', ')
     values := [value for (_, value) in columns]
-    run(
-      @
-      [Fragment({ sql: "UPDATE #{identifier(@table.name)} SET #{sets}", values }), rows_of_ids(@)]
-    )
+    update := Fragment({ sql: "UPDATE #{identifier(@, @table.name)} SET #{sets}", values })
+    await run(@, [update, rows_of_ids(@)])
 
   ## Deletes the rows, and gives how many it deleted.
-  delete := (): Int -> run(@, [Fragment("DELETE FROM #{identifier(@table.name)}"), rows_of_ids(@)])
+  delete := (): Promise<Int> ->
+    await run(@, [Fragment("DELETE FROM #{identifier(@, @table.name)}"), rows_of_ids(@)])
+
+fragment := <F>(query: Query, formula: Formula<F, Value>) ->
+  fragment_of(formula, query.table, ROW, query.tables, query.connection.dialect)
+
+identifier := (query: Query, name: String) -> query.connection.dialect.identifier(name)
 
 filter := (query: Query) ->
   { conditions } := query
@@ -109,24 +105,26 @@ order := (query: Query) ->
     values: [value for order in orders for value in order.values]
   })
 
+# The greatest Int stands for no limit, as MySQL has no other.
 window := (query: Query) ->
   return Fragment('') if query.limit == nil and query.offset == nil
-  Fragment({ sql: ' LIMIT ? OFFSET ?', values: [query.limit else -1, query.offset else 0] })
+  Fragment({ sql: ' LIMIT ? OFFSET ?', values: [query.limit else INT_MAX, query.offset else 0] })
 
-# The count, which SQLite would take for none below 0.
+# The count, which a database would take for none below 0.
 counted := (count: Int, what: String) ->
   throw ValueError("the #{what} #{count}, below 0") if count < 0
   count
 
 # The ids of the rows, in their order and window.
 selected_ids := (query: Query) ->
-  select := Fragment("SELECT #{ROW}.id FROM #{identifier(query.table.name)} #{ROW}")
+  select := Fragment("SELECT #{ROW}.id FROM #{identifier(query, query.table.name)} #{ROW}")
   concatenated([select, filter(query), order(query), window(query)])
 
-# The rows by their ids, as an UPDATE or a DELETE, which takes no alias, takes them.
+# The rows by their ids, as an UPDATE or a DELETE, which takes no alias, takes them: of a derived
+# table, as MySQL reads no other of the table that it changes, nor a LIMIT in IN.
 rows_of_ids := (query: Query) ->
   ids := selected_ids(query)
-  Fragment({ sql: " WHERE id IN (#{ids.sql})", values: ids.values })
+  Fragment({ sql: " WHERE id IN (SELECT id FROM (#{ids.sql}) AS ids)", values: ids.values })
 
 concatenated := (parts: Fragment[]) ->
   Fragment({
@@ -136,8 +134,18 @@ concatenated := (parts: Fragment[]) ->
 
 run_query := (query: Query, parts: Fragment[]) ->
   statement := concatenated(parts)
-  query.connection.query(statement.sql, [stored(value) for value in statement.values])
+  await query.connection.query(numbered(query, statement), statement.values)
 
 run := (query: Query, parts: Fragment[]) ->
   statement := concatenated(parts)
-  query.connection.execute(statement.sql, [stored(value) for value in statement.values])
+  await query.connection.execute(numbered(query, statement), statement.values)
+
+# The SQL with its parameters as the dialect writes them: a `?` stands for none other in the SQL of
+# the queries, as the names are of letters, digits and `_`, the texts that the dialects write hold
+# none, and the values are parameters.
+numbered := (query: Query, statement: Fragment) ->
+  return statement.sql unless query.connection.dialect.numbered
+  parts := statement.sql.split('?')
+  var sql = parts[0]
+  sql += "$#{index + 1}#{part}" for part at index in parts[1..]
+  sql

@@ -1,7 +1,6 @@
 # fmt: off
 # Generated from a schema by orm: do not edit.
-import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, Table, Value from '../../exports'
-import Row from 'sqlite'
+import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, Row, Table, Value from '../../exports'
 import Formula from 'std:formula'
 
 export type Unloaded = {}
@@ -34,7 +33,7 @@ export struct NewOrder
 
 ORDERS_TABLE: Table =
   name: 'orders'
-  columns: [{ name: 'group', sql_type: 'INTEGER', optional: false, unique: false, references: nil }, { name: 'select', sql_type: 'TEXT', optional: true, unique: false, references: nil }, { name: 'parent_id', sql_type: 'INTEGER', optional: true, unique: false, references: 'orders' }]
+  columns: [{ name: 'group', type: 'Int', length: nil, optional: false, unique: false, references: nil }, { name: 'select', type: 'String', length: nil, optional: true, unique: false, references: nil }, { name: 'parent_id', type: 'Int', length: nil, optional: true, unique: false, references: 'orders' }]
   belongs_to: [{ name: 'parent', table: 'orders', column: 'parent_id' }]
   has_many: [{ name: 'orders', table: 'orders', column: 'parent_id' }]
   indexes: [{ columns: ['group'], unique: false }, { columns: ['group', 'select'], unique: true }]
@@ -44,7 +43,7 @@ order_of := (row: Row): Order -> Order({ id: row.int('id')!, group: row.int('gro
 export class OrdersQuery<ParentLoaded = Unloaded, OrdersLoaded = Unloaded>
   args
     query: Query
-    load: (Order[]) -> Order<ParentLoaded, OrdersLoaded>[]
+    load: (Order[]) -> Promise<Order<ParentLoaded, OrdersLoaded>[]>
 
   where := (condition: Formula<(OrderRef) -> Bool, Value>): OrdersQuery<ParentLoaded, OrdersLoaded> ->
     @derived(@query.where(condition))
@@ -57,15 +56,17 @@ export class OrdersQuery<ParentLoaded = Unloaded, OrdersLoaded = Unloaded>
   where_in := (column: String, ids: Int[]): OrdersQuery<ParentLoaded, OrdersLoaded> ->
     @derived(@query.where_in(column, ids))
 
-  all := (): Order<ParentLoaded, OrdersLoaded>[] -> @load([order_of(row) for row in @query.rows()])
-  first := (): Order<ParentLoaded, OrdersLoaded>? ->
-    rows := @derived(@query.narrowed(1)).all()
+  all := (): Promise<Order<ParentLoaded, OrdersLoaded>[]> ->
+    await @load([order_of(row) for row in await @query.rows()])
+  first := (): Promise<Order<ParentLoaded, OrdersLoaded>?> ->
+    rows := await @derived(@query.narrowed(1)).all()
     rows.is_empty() then nil else rows[0]
-  count := (): Int -> @query.count()
-  delete := (): Int -> @query.delete()
-  update := (changes: Partial<NewOrder>): Int -> @query.update(columns_of(changes))
-  insert := (row: NewOrder): Order ->
-    id := @query.insert([('group', row.group), ('select', row.select), ('parent_id', row.parent_id)])
+  count := (): Promise<Int> -> await @query.count()
+  delete := (): Promise<Int> -> await @query.delete()
+  update := (changes: Partial<NewOrder>): Promise<Int> ->
+    await @query.update(columns_of(changes))
+  insert := (row: NewOrder): Promise<Order> ->
+    id := await @query.insert([('group', row.group), ('select', row.select), ('parent_id', row.parent_id)])
     Order({ id, group: row.group, select: row.select, parent_id: row.parent_id, parent: {}, orders: {} })
 
   private derived := (query: Query) -> OrdersQuery<ParentLoaded, OrdersLoaded>({ query, load: @load })
@@ -74,8 +75,8 @@ export class OrdersQuery<ParentLoaded = Unloaded, OrdersLoaded = Unloaded>
     related: OrdersQuery<NestedParentLoaded, NestedOrdersLoaded> = orders_query(@query)
   ): OrdersQuery<Order<NestedParentLoaded, NestedOrdersLoaded>?, OrdersLoaded> ->
     load := (rows: Order[]) ->
-      owners := @load(rows)
-      found := by_id(related.where_in('id', ids_of(owners, (row) -> row.parent_id)).all(), (row) -> row.id)
+      owners := await @load(rows)
+      found := by_id(await related.where_in('id', ids_of(owners, (row) -> row.parent_id)).all(), (row) -> row.id)
       [Order<Order<NestedParentLoaded, NestedOrdersLoaded>?, OrdersLoaded>({ id: row.id, group: row.group, select: row.select, parent_id: row.parent_id, parent: lookup(found, row.parent_id), orders: row.orders }) for row in owners]
     OrdersQuery<Order<NestedParentLoaded, NestedOrdersLoaded>?, OrdersLoaded>({ query: @query, load })
 
@@ -83,8 +84,8 @@ export class OrdersQuery<ParentLoaded = Unloaded, OrdersLoaded = Unloaded>
     related: OrdersQuery<NestedParentLoaded, NestedOrdersLoaded> = orders_query(@query)
   ): OrdersQuery<ParentLoaded, Order<NestedParentLoaded, NestedOrdersLoaded>[]> ->
     load := (rows: Order[]) ->
-      owners := @load(rows)
-      found := grouped(related.where_in('parent_id', [row.id for row in owners]).all(), (row) -> row.parent_id)
+      owners := await @load(rows)
+      found := grouped(await related.where_in('parent_id', [row.id for row in owners]).all(), (row) -> row.parent_id)
       [Order<ParentLoaded, Order<NestedParentLoaded, NestedOrdersLoaded>[]>({ id: row.id, group: row.group, select: row.select, parent_id: row.parent_id, parent: row.parent, orders: found[row.id] else [] }) for row in owners]
     OrdersQuery<ParentLoaded, Order<NestedParentLoaded, NestedOrdersLoaded>[]>({ query: @query, load })
 
@@ -99,5 +100,14 @@ export class Schema
   orders: OrdersQuery<Unloaded, Unloaded> = orders_query(Query({ connection: @connection, tables: TABLES, table: ORDERS_TABLE }))
 
   ## Creates the tables and their indexes that do not exist.
-  create_tables := (): void ->
-    @connection.execute(statement, []) for statement in create_statements([ORDERS_TABLE])
+  create_tables := (): Promise ->
+    for statement in create_statements(@connection.dialect, [ORDERS_TABLE])
+      await @connection.execute(statement, [])
+
+  ## Runs the body in a transaction, of the tables of its own connection: commits it once the
+  ## body ends, or rolls it back if the body throws, and throws again.
+  transaction := (body: (Schema) -> Promise): Promise ->
+    await @connection.transaction((connection) -> await body(Schema(connection)))
+
+  ## Closes the database.
+  close := (): void -> @connection.close()

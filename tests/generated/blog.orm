@@ -4,7 +4,7 @@ table people: Person
   manager: Person?
 
 table articles: Article
-  title: String(200)
+  title: String(300)
   author: Person
   editor: Person?
   unique (author, title)

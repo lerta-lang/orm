@@ -36,14 +36,12 @@ export emit := (tables: TableSpec[], package: String): String ->
   parts.join("\n")
 
 header := (tables: TableSpec[], package: String) ->
-  names := ['columns_of', 'Connection', 'create_statements', 'Query', 'Table', 'Value']
+  names := ['columns_of', 'Connection', 'create_statements', 'Query', 'Row', 'Table', 'Value']
   relations := [relation for table in tables for relation in table.belongs_to]
   names.append ['by_id', 'ids_of'] unless relations.is_empty()
   names.push 'lookup' if relations.any((relation) -> relation.optional)
   names.push 'required' if relations.any((relation) -> not relation.optional)
   names.push 'grouped' if tables.any((table) -> not table.has_many.is_empty())
-  if tables.any((table) -> table.columns.any((column) -> column.type == 'Bool'))
-    names.push 'bool_of'
 
   # A name left out of IMPORTS, which claim_names would not keep free, fails to import.
   imported := [name for name in names when name in IMPORTS]
@@ -53,7 +51,6 @@ header := (tables: TableSpec[], package: String) ->
     # fmt: off
     # Generated from a schema by orm: do not edit.
     import #{imported} from '#{package}'
-    import Row from 'sqlite'
     import Formula from 'std:formula'
     """
 
@@ -109,7 +106,8 @@ description := (names: Names) ->
 column_text := (column: ColumnSpec) ->
   fields :=
     "name: '#{column.name}'"
-    "sql_type: '#{column.sql_type}'"
+    "type: '#{column.type}'"
+    "length: #{column.length?.to_string() else 'nil'}"
     "optional: #{column.optional}"
     "unique: #{column.unique}"
     "references: #{quoted(column.references)}"
@@ -127,12 +125,11 @@ row_function := (names: Names) ->
   fields := ["id: row.int('id')!", read..., empty...].join(', ')
   "#{names.row_function} := (row: Row): #{names.row} -> #{names.row}({ #{fields} })\n"
 
-READERS := Map([('Int', 'row.int'), ('Float', 'row.float'), ('String', 'row.text')])
+READERS := Map([('Int', 'int'), ('Float', 'float'), ('String', 'text'), ('Bool', 'bool')])
 
 field_of_row := (column: ColumnSpec) ->
-  reader := READERS[column.type] else 'bool_of'
-  arguments := column.type == 'Bool' then "row, '#{column.name}'" else "'#{column.name}'"
-  "#{column.name}: #{reader}(#{arguments})#{column.optional then '' else '!'}"
+  reader := READERS[column.type]!
+  "#{column.name}: row.#{reader}('#{column.name}')#{column.optional then '' else '!'}"
 
 schema := (names: Names[], constants: String) ->
   queries := [
@@ -157,8 +154,17 @@ schema := (names: Names[], constants: String) ->
     #{queries.join("\n")}
 
       ## Creates the tables and their indexes that do not exist.
-      create_tables := (): void ->
-        @connection.execute(statement, []) for statement in create_statements([#{constants}])
+      create_tables := (): Promise ->
+        for statement in create_statements(@connection.dialect, [#{constants}])
+          await @connection.execute(statement, [])
+
+      ## Runs the body in a transaction, of the tables of its own connection: commits it once the
+      ## body ends, or rolls it back if the body throws, and throws again.
+      transaction := (body: (Schema) -> Promise): Promise ->
+        await @connection.transaction((connection) -> await body(Schema(connection)))
+
+      ## Closes the database.
+      close := (): void -> @connection.close()
     """
 
 type_of := (column: ColumnSpec) -> "#{column.type}#{column.optional then '?' else ''}"

@@ -1,7 +1,6 @@
 # fmt: off
 # Generated from a schema by orm: do not edit.
-import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, required, Table, Value from '../../exports'
-import Row from 'sqlite'
+import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, required, Row, Table, Value from '../../exports'
 import Formula from 'std:formula'
 
 export type Unloaded = {}
@@ -38,7 +37,7 @@ export struct NewPerson
 
 PEOPLE_TABLE: Table =
   name: 'people'
-  columns: [{ name: 'name', sql_type: 'TEXT', optional: false, unique: false, references: nil }, { name: 'score', sql_type: 'REAL', optional: false, unique: false, references: nil }, { name: 'manager_id', sql_type: 'INTEGER', optional: true, unique: false, references: 'people' }]
+  columns: [{ name: 'name', type: 'String', length: nil, optional: false, unique: false, references: nil }, { name: 'score', type: 'Float', length: nil, optional: false, unique: false, references: nil }, { name: 'manager_id', type: 'Int', length: nil, optional: true, unique: false, references: 'people' }]
   belongs_to: [{ name: 'manager', table: 'people', column: 'manager_id' }]
   has_many: [{ name: 'people', table: 'people', column: 'manager_id' }, { name: 'articles_of_author', table: 'articles', column: 'author_id' }, { name: 'articles_of_editor', table: 'articles', column: 'editor_id' }]
   indexes: []
@@ -48,7 +47,7 @@ person_of := (row: Row): Person -> Person({ id: row.int('id')!, name: row.text('
 export class PeopleQuery<ManagerLoaded = Unloaded, PeopleLoaded = Unloaded, ArticlesOfAuthorLoaded = Unloaded, ArticlesOfEditorLoaded = Unloaded>
   args
     query: Query
-    load: (Person[]) -> Person<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>[]
+    load: (Person[]) -> Promise<Person<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>[]>
 
   where := (condition: Formula<(PersonRef) -> Bool, Value>): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
     @derived(@query.where(condition))
@@ -61,15 +60,17 @@ export class PeopleQuery<ManagerLoaded = Unloaded, PeopleLoaded = Unloaded, Arti
   where_in := (column: String, ids: Int[]): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
     @derived(@query.where_in(column, ids))
 
-  all := (): Person<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>[] -> @load([person_of(row) for row in @query.rows()])
-  first := (): Person<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>? ->
-    rows := @derived(@query.narrowed(1)).all()
+  all := (): Promise<Person<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>[]> ->
+    await @load([person_of(row) for row in await @query.rows()])
+  first := (): Promise<Person<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>?> ->
+    rows := await @derived(@query.narrowed(1)).all()
     rows.is_empty() then nil else rows[0]
-  count := (): Int -> @query.count()
-  delete := (): Int -> @query.delete()
-  update := (changes: Partial<NewPerson>): Int -> @query.update(columns_of(changes))
-  insert := (row: NewPerson): Person ->
-    id := @query.insert([('name', row.name), ('score', row.score), ('manager_id', row.manager_id)])
+  count := (): Promise<Int> -> await @query.count()
+  delete := (): Promise<Int> -> await @query.delete()
+  update := (changes: Partial<NewPerson>): Promise<Int> ->
+    await @query.update(columns_of(changes))
+  insert := (row: NewPerson): Promise<Person> ->
+    id := await @query.insert([('name', row.name), ('score', row.score), ('manager_id', row.manager_id)])
     Person({ id, name: row.name, score: row.score, manager_id: row.manager_id, manager: {}, people: {}, articles_of_author: {}, articles_of_editor: {} })
 
   private derived := (query: Query) -> PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>({ query, load: @load })
@@ -78,8 +79,8 @@ export class PeopleQuery<ManagerLoaded = Unloaded, PeopleLoaded = Unloaded, Arti
     related: PeopleQuery<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded> = people_query(@query)
   ): PeopleQuery<Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>?, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
     load := (rows: Person[]) ->
-      owners := @load(rows)
-      found := by_id(related.where_in('id', ids_of(owners, (row) -> row.manager_id)).all(), (row) -> row.id)
+      owners := await @load(rows)
+      found := by_id(await related.where_in('id', ids_of(owners, (row) -> row.manager_id)).all(), (row) -> row.id)
       [Person<Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>?, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>({ id: row.id, name: row.name, score: row.score, manager_id: row.manager_id, manager: lookup(found, row.manager_id), people: row.people, articles_of_author: row.articles_of_author, articles_of_editor: row.articles_of_editor }) for row in owners]
     PeopleQuery<Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>?, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>({ query: @query, load })
 
@@ -87,8 +88,8 @@ export class PeopleQuery<ManagerLoaded = Unloaded, PeopleLoaded = Unloaded, Arti
     related: PeopleQuery<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded> = people_query(@query)
   ): PeopleQuery<ManagerLoaded, Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>[], ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
     load := (rows: Person[]) ->
-      owners := @load(rows)
-      found := grouped(related.where_in('manager_id', [row.id for row in owners]).all(), (row) -> row.manager_id)
+      owners := await @load(rows)
+      found := grouped(await related.where_in('manager_id', [row.id for row in owners]).all(), (row) -> row.manager_id)
       [Person<ManagerLoaded, Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>[], ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>({ id: row.id, name: row.name, score: row.score, manager_id: row.manager_id, manager: row.manager, people: found[row.id] else [], articles_of_author: row.articles_of_author, articles_of_editor: row.articles_of_editor }) for row in owners]
     PeopleQuery<ManagerLoaded, Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>[], ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded>({ query: @query, load })
 
@@ -96,8 +97,8 @@ export class PeopleQuery<ManagerLoaded = Unloaded, PeopleLoaded = Unloaded, Arti
     related: ArticlesQuery<NestedAuthorLoaded, NestedEditorLoaded> = articles_query(@query)
   ): PeopleQuery<ManagerLoaded, PeopleLoaded, Article<NestedAuthorLoaded, NestedEditorLoaded>[], ArticlesOfEditorLoaded> ->
     load := (rows: Person[]) ->
-      owners := @load(rows)
-      found := grouped(related.where_in('author_id', [row.id for row in owners]).all(), (row) -> row.author_id)
+      owners := await @load(rows)
+      found := grouped(await related.where_in('author_id', [row.id for row in owners]).all(), (row) -> row.author_id)
       [Person<ManagerLoaded, PeopleLoaded, Article<NestedAuthorLoaded, NestedEditorLoaded>[], ArticlesOfEditorLoaded>({ id: row.id, name: row.name, score: row.score, manager_id: row.manager_id, manager: row.manager, people: row.people, articles_of_author: found[row.id] else [], articles_of_editor: row.articles_of_editor }) for row in owners]
     PeopleQuery<ManagerLoaded, PeopleLoaded, Article<NestedAuthorLoaded, NestedEditorLoaded>[], ArticlesOfEditorLoaded>({ query: @query, load })
 
@@ -105,8 +106,8 @@ export class PeopleQuery<ManagerLoaded = Unloaded, PeopleLoaded = Unloaded, Arti
     related: ArticlesQuery<NestedAuthorLoaded, NestedEditorLoaded> = articles_query(@query)
   ): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, Article<NestedAuthorLoaded, NestedEditorLoaded>[]> ->
     load := (rows: Person[]) ->
-      owners := @load(rows)
-      found := grouped(related.where_in('editor_id', [row.id for row in owners]).all(), (row) -> row.editor_id)
+      owners := await @load(rows)
+      found := grouped(await related.where_in('editor_id', [row.id for row in owners]).all(), (row) -> row.editor_id)
       [Person<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, Article<NestedAuthorLoaded, NestedEditorLoaded>[]>({ id: row.id, name: row.name, score: row.score, manager_id: row.manager_id, manager: row.manager, people: row.people, articles_of_author: row.articles_of_author, articles_of_editor: found[row.id] else [] }) for row in owners]
     PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, Article<NestedAuthorLoaded, NestedEditorLoaded>[]>({ query: @query, load })
 
@@ -133,7 +134,7 @@ export struct NewArticle
 
 ARTICLES_TABLE: Table =
   name: 'articles'
-  columns: [{ name: 'title', sql_type: 'VARCHAR(200)', optional: false, unique: false, references: nil }, { name: 'author_id', sql_type: 'INTEGER', optional: false, unique: false, references: 'people' }, { name: 'editor_id', sql_type: 'INTEGER', optional: true, unique: false, references: 'people' }]
+  columns: [{ name: 'title', type: 'String', length: 300, optional: false, unique: false, references: nil }, { name: 'author_id', type: 'Int', length: nil, optional: false, unique: false, references: 'people' }, { name: 'editor_id', type: 'Int', length: nil, optional: true, unique: false, references: 'people' }]
   belongs_to: [{ name: 'author', table: 'people', column: 'author_id' }, { name: 'editor', table: 'people', column: 'editor_id' }]
   has_many: []
   indexes: [{ columns: ['author_id', 'title'], unique: true }]
@@ -143,7 +144,7 @@ article_of := (row: Row): Article -> Article({ id: row.int('id')!, title: row.te
 export class ArticlesQuery<AuthorLoaded = Unloaded, EditorLoaded = Unloaded>
   args
     query: Query
-    load: (Article[]) -> Article<AuthorLoaded, EditorLoaded>[]
+    load: (Article[]) -> Promise<Article<AuthorLoaded, EditorLoaded>[]>
 
   where := (condition: Formula<(ArticleRef) -> Bool, Value>): ArticlesQuery<AuthorLoaded, EditorLoaded> ->
     @derived(@query.where(condition))
@@ -156,15 +157,17 @@ export class ArticlesQuery<AuthorLoaded = Unloaded, EditorLoaded = Unloaded>
   where_in := (column: String, ids: Int[]): ArticlesQuery<AuthorLoaded, EditorLoaded> ->
     @derived(@query.where_in(column, ids))
 
-  all := (): Article<AuthorLoaded, EditorLoaded>[] -> @load([article_of(row) for row in @query.rows()])
-  first := (): Article<AuthorLoaded, EditorLoaded>? ->
-    rows := @derived(@query.narrowed(1)).all()
+  all := (): Promise<Article<AuthorLoaded, EditorLoaded>[]> ->
+    await @load([article_of(row) for row in await @query.rows()])
+  first := (): Promise<Article<AuthorLoaded, EditorLoaded>?> ->
+    rows := await @derived(@query.narrowed(1)).all()
     rows.is_empty() then nil else rows[0]
-  count := (): Int -> @query.count()
-  delete := (): Int -> @query.delete()
-  update := (changes: Partial<NewArticle>): Int -> @query.update(columns_of(changes))
-  insert := (row: NewArticle): Article ->
-    id := @query.insert([('title', row.title), ('author_id', row.author_id), ('editor_id', row.editor_id)])
+  count := (): Promise<Int> -> await @query.count()
+  delete := (): Promise<Int> -> await @query.delete()
+  update := (changes: Partial<NewArticle>): Promise<Int> ->
+    await @query.update(columns_of(changes))
+  insert := (row: NewArticle): Promise<Article> ->
+    id := await @query.insert([('title', row.title), ('author_id', row.author_id), ('editor_id', row.editor_id)])
     Article({ id, title: row.title, author_id: row.author_id, editor_id: row.editor_id, author: {}, editor: {} })
 
   private derived := (query: Query) -> ArticlesQuery<AuthorLoaded, EditorLoaded>({ query, load: @load })
@@ -173,8 +176,8 @@ export class ArticlesQuery<AuthorLoaded = Unloaded, EditorLoaded = Unloaded>
     related: PeopleQuery<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded> = people_query(@query)
   ): ArticlesQuery<Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>, EditorLoaded> ->
     load := (rows: Article[]) ->
-      owners := @load(rows)
-      found := by_id(related.where_in('id', ids_of(owners, (row) -> row.author_id)).all(), (row) -> row.id)
+      owners := await @load(rows)
+      found := by_id(await related.where_in('id', ids_of(owners, (row) -> row.author_id)).all(), (row) -> row.id)
       [Article<Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>, EditorLoaded>({ id: row.id, title: row.title, author_id: row.author_id, editor_id: row.editor_id, author: required(found, row.author_id, 'author'), editor: row.editor }) for row in owners]
     ArticlesQuery<Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>, EditorLoaded>({ query: @query, load })
 
@@ -182,8 +185,8 @@ export class ArticlesQuery<AuthorLoaded = Unloaded, EditorLoaded = Unloaded>
     related: PeopleQuery<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded> = people_query(@query)
   ): ArticlesQuery<AuthorLoaded, Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>?> ->
     load := (rows: Article[]) ->
-      owners := @load(rows)
-      found := by_id(related.where_in('id', ids_of(owners, (row) -> row.editor_id)).all(), (row) -> row.id)
+      owners := await @load(rows)
+      found := by_id(await related.where_in('id', ids_of(owners, (row) -> row.editor_id)).all(), (row) -> row.id)
       [Article<AuthorLoaded, Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>?>({ id: row.id, title: row.title, author_id: row.author_id, editor_id: row.editor_id, author: row.author, editor: lookup(found, row.editor_id) }) for row in owners]
     ArticlesQuery<AuthorLoaded, Person<NestedManagerLoaded, NestedPeopleLoaded, NestedArticlesOfAuthorLoaded, NestedArticlesOfEditorLoaded>?>({ query: @query, load })
 
@@ -200,5 +203,14 @@ export class Schema
   articles: ArticlesQuery<Unloaded, Unloaded> = articles_query(Query({ connection: @connection, tables: TABLES, table: ARTICLES_TABLE }))
 
   ## Creates the tables and their indexes that do not exist.
-  create_tables := (): void ->
-    @connection.execute(statement, []) for statement in create_statements([PEOPLE_TABLE, ARTICLES_TABLE])
+  create_tables := (): Promise ->
+    for statement in create_statements(@connection.dialect, [PEOPLE_TABLE, ARTICLES_TABLE])
+      await @connection.execute(statement, [])
+
+  ## Runs the body in a transaction, of the tables of its own connection: commits it once the
+  ## body ends, or rolls it back if the body throws, and throws again.
+  transaction := (body: (Schema) -> Promise): Promise ->
+    await @connection.transaction((connection) -> await body(Schema(connection)))
+
+  ## Closes the database.
+  close := (): void -> @connection.close()

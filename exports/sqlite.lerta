@@ -1,0 +1,42 @@
+# The connection of the queries to SQLite, with the package that opens it.
+import Connection, Row from '../src/connection'
+import SQLITE from '../src/dialect'
+import Value from '../src/values'
+import Row as SQLiteRow, SQLite, Transaction, Value as Stored from 'sqlite'
+export OpenMode, SQLite, SQLiteError from 'sqlite'
+
+## The connection of the queries to the database, as `Schema(connection_of(SQLite.open('app.db')))`.
+export connection_of := (database: SQLite): Connection -> connected(database, -> database.close())
+
+# Of the database or of a transaction, which closes with its body.
+connected := (database: SQLite | Transaction, close: () -> void): Connection ->
+  Connection({
+    dialect: SQLITE
+    query: (sql, values) -> [row_of(row) for row in database.query(sql, stored(values))]
+    execute: (sql, values) -> database.execute(sql, stored(values))
+    insert: (sql, values) ->
+      database.execute sql, stored(values)
+      database.last_insert_id()
+    transaction: (body) ->
+      await database.transaction((transaction) ->
+        await body(
+          connected(transaction, -> throw ValueError('a transaction closes with its body'))
+        )
+      )
+    close
+  })
+
+# A Bool as SQLite keeps it, an integer.
+stored := (values: Value[]): Stored[] -> [stored_of(value) for value in values]
+
+stored_of := (value: Value): Stored ->
+  return value unless value is Bool
+  value then 1 else 0
+
+row_of := (row: SQLiteRow): Row ->
+  Row({
+    int: (name) -> row.int(name)
+    float: (name) -> row.float(name)
+    text: (name) -> row.text(name)
+    bool: (name) -> row.int(name)?.equals(1)
+  })

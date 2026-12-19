@@ -1,2 +1,4 @@
 dependencies:
+  'mysql': '../mysql'
+  'pg': '../pg'
   'sqlite': '../sqlite'

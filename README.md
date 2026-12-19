@@ -1,6 +1,6 @@
 # orm
 
-Tables for Lerta, of SQLite: a schema written apart, the Lerta code generated of it, and queries whose conditions are Lerta, checked as it is, and run as SQL.
+Tables for Lerta, of SQLite, MySQL and PostgreSQL: a schema written apart, the Lerta code generated of it, and queries whose conditions are Lerta, checked as it is, and run as SQL.
 
 ## The schema
 
@@ -11,15 +11,16 @@ table teams: Team
 table people: Person
   name: String(100)
   age: Int
-  email: String? unique
+  email: String(100)? unique
   team: Team?
   index (team, age)
 ```
 
-- `table <name>: <Row>` names the table and the type of its rows. Each row has the column `id`, an `INTEGER PRIMARY KEY`.
-- A field is a column of `Int`, `Float`, `Bool` or `String`, or `String(n)`, a `VARCHAR(n)`, whose length SQLite does not check; `?` lets it be NULL, and `unique` makes it unique.
+- `table <name>: <Row>` names the table and the type of its rows. Each row has the column `id`, an integer that the database gives the rows it inserts.
+- A field is a column of `Int`, `Float`, `Bool` or `String`, a `TEXT`, a `VARCHAR(255)` of MySQL, so that an index there can hold it, or `String(n)`, a `VARCHAR(n)`, whose length SQLite does not check; `?` lets it be NULL, and `unique` makes it unique. In MySQL a String of no length holds 255 characters, and no type of text yet holds more than a row does, of 65535 bytes at most, all its columns together; an index is of 3072 bytes at most, 4 bytes a character of a String, so that it holds three Strings of no length together, or one `String(768)`.
+- Text compares and orders by its code points, as Lerta's does: its columns are of a binary collation in MySQL and PostgreSQL.
 - A field of a row type is a relation: the row belongs to one of that table, by the column `<field>_id`, a foreign key. The other table has many of the rows, named as their table, or `<table>_of_<field>` where the table has two fields of that row type, a relation to itself included.
-- `index (a, b)` and `unique (a, b)` index the columns together, a relation by its column.
+- `index (a, b)` and `unique (a, b)` index the columns together, a relation by its column. An index is named `<table>__<column>...__index` or `__unique`, of 63 bytes at most.
 - `#` begins a comment.
 
 `lerta run <orm>/tools/generate.lerta -- schema.orm schema.lerta` writes the module of the schema, which imports this package as `orm`, or as `--package` names it.
@@ -28,22 +29,30 @@ table people: Person
 
 ```lerta
 import Schema from './schema'
-import SQLite from 'sqlite'
+import connection_of, SQLite from 'orm/sqlite'
 
 database := SQLite.open('app.db')
 database.execute('PRAGMA foreign_keys = ON')  # SQLite checks the foreign keys only so
-db := Schema(database)
-db.create_tables()
-core := db.teams.insert({ name: 'core' })
-db.people.insert({ name: 'ann', age: 30, team_id: core.id })
+db := Schema(connection_of(database))
+await db.create_tables()
+core := await db.teams.insert({ name: 'core' })
+await db.people.insert({ name: 'ann', age: 30, team_id: core.id })
 
-adults := db.people.where(.age >= 18 and .team?.name == 'core').order_by(.name).all()
-busy := db.teams.where(.people.any(.age < 18)).count()
-people := db.people.with_team().all()  # people[0].team?.name
-teams := db.teams.with_people(db.people.where(.age >= 18)).all()  # teams[0].people
-db.people.where(.email == nil).update({ email: 'none' })
-db.people.where(.age > 100).delete()
+adults := await db.people.where(.age >= 18 and .team?.name == 'core').order_by(.name).all()
+busy := await db.teams.where(.people.any(.age < 18)).count()
+people := await db.people.with_team().all()  # people[0].team?.name
+teams := await db.teams.with_people(db.people.where(.age >= 18)).all()  # teams[0].people
+await db.people.where(.email == nil).update({ email: 'none' })
+await db.people.where(.age > 100).delete()
 ```
+
+The connection is of the module of the database, which gives its package's class too, so that a program links only the C files of the database it reads:
+
+| Module | |
+|---|---|
+| `orm/sqlite` | `connection_of(database: SQLite)`, with `SQLite`, `OpenMode` and `SQLiteError` of [sqlite](../sqlite) |
+| `orm/mysql` | `connection_of(database: MySQL)`, with `MySQL` and `MySQLError` of [mysql](../mysql): `connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app'))` |
+| `orm/postgres` | `connection_of(database: PostgreSQL)`, with `PostgreSQL` and `PostgreSQLError` of [pg](../pg) |
 
 For each table, it gives:
 
@@ -58,11 +67,15 @@ For each table, it gives:
 | `order_by(key)`, `order_by_desc(key)` | In the order of the key, after the orders before it. |
 | `limit(count)`, `offset(count)` | The window of the rows, which each sets in place of the one before it, and which `where` and `order_by` come before whatever their order: a `ValueError` for a count below 0. |
 | `with_<relation>(query = all)` | The rows with those of the relation, which the query gives, with its own relations if it loads them: `db.articles.with_author(db.people.with_team())`. Its conditions and window are of all the rows it loads, not of each row's; a row that it leaves out, of a relation that a row cannot be without, is a `ValueError`. |
-| `all()`, `first()`, `count()` | The rows, the first or nil, their count. |
+| `all()`, `first()`, `count()` | The rows, the first or nil, their count, each a `Promise`, as are those below. |
 | `insert(row)` | Inserts the row and gives it, with its `id`. |
 | `update(changes)`, `delete()` | Sets the columns of the Partial of the rows, or deletes them, and gives how many. |
 
-`Schema(connection)` holds the queries of the tables of a database or a transaction: `database.transaction((tx) -> Schema(tx).people.insert(...))`.
+`Schema(connection)` holds the queries of the tables, with:
+
+- `create_tables()`, which creates the tables and their indexes that do not exist, a table after those it refers to: MySQL and PostgreSQL refuse tables that refer to each other, as the first refers to one not created yet;
+- `transaction(body)`, which runs the body, given a `Schema` of the transaction, and commits it once the body ends, or rolls it back if the body throws, and throws again: `await db.transaction((tx) -> await tx.people.insert(...))`;
+- `close()`, which closes the database.
 
 ## Conditions
 
@@ -71,20 +84,30 @@ A condition is written in Lerta and computed in SQL:
 | Lerta | SQL |
 |---|---|
 | `.age >= 18`, `.age + 1`, `and`, `or`, `not` | as written |
-| `.name + '!'`, of text | `\|\|` |
-| `.email == nil`, `.name != 'ann'` | `IS`, `IS NOT`, so that NULL compares as nil does |
+| `.name + '!'`, of text | `\|\|`, `CONCAT` of MySQL |
+| `.email == nil`, `.name != 'ann'` | `IS NULL`; `IS`, `<=>` of MySQL, `IS NOT DISTINCT FROM` of PostgreSQL, so that NULL compares as nil does |
+| `.age / 2`, of integers | `/`, `DIV` of MySQL, which truncates |
 | `.age in 18..65`, `.age in 18..=65` | `>= AND <`, `BETWEEN` |
-| `.id in ids`, of an array | `IN (SELECT value FROM json_each(?))`, the array as one parameter |
-| `'x' in .name`, of text | `instr(r.name, ?) > 0` |
+| `.id in ids`, of an array | `IN` of the array as one parameter of JSON, as a database takes some thousands of parameters at most |
+| `'x' in .name`, of text | `instr`, `INSTR` of MySQL, `strpos` of PostgreSQL |
 | `.email else 'none'` | `COALESCE` |
 | `.team?.name` | a subquery of the row it belongs to |
 | `.people.any(.age < 18)`, `.people.count()` | `EXISTS`, `COUNT(*)` of the rows it has many of |
 
 - A relation is compared by its column: `.team_id == nil`, as `.team` is a row, not a value.
 - What reads no row is computed where the query is written, and passed as a parameter.
-- As in SQL, `/` and `%` by 0 give NULL, which no comparison holds of.
-- As in SQLite, an `Int` that overflows becomes a REAL.
+- As in SQL, `/` and `%` by 0 give NULL, which no comparison holds of, but in PostgreSQL, which fails the statement.
+- An `Int` that overflows becomes a REAL in SQLite, and fails the statement in MySQL and PostgreSQL.
 - Anything else, as a method of a String, throws a `FormulaError` when `where` or `order_by` takes it.
+
+## Tests
+
+`compose.yaml` runs MySQL and PostgreSQL, which the tests run against beside SQLite where their ports are given:
+
+```sh
+docker compose up -d --wait
+ORM_MYSQL_PORT=3307 ORM_PG_PORT=5433 lerta test tests
+```
 
 ## License
 

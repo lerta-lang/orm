@@ -1,4 +1,4 @@
-import columns_of, stored from '../src/values'
+import columns_of from '../src/values'
 import assert_throws, describe, test from 'std:test'
 
 struct NewPerson
@@ -8,12 +8,11 @@ struct NewPerson
 struct Listed
   tags: String[]
 
-describe 'columns_of and stored', ->
-  test 'give the fields of a Partial, and a Bool as an integer', ->
+describe 'columns_of', ->
+  test 'gives the fields of a Partial', ->
     changes: Partial<NewPerson> = { email: nil }
     assert columns_of(changes) == [('email', nil)]
-    assert stored(true) == 1
 
-  test 'refuse a field that is no scalar', ->
+  test 'refuses a field that is no scalar', ->
     listed: Partial<Listed> = { tags: ['a'] }
     assert_throws ValueError('a column of tags is no scalar'), -> columns_of(listed)

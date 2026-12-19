@@ -1,12 +1,15 @@
+import DATABASES from './databases'
 import Schema from './generated/keywords'
-import SQLite from 'sqlite'
 import describe, test from 'std:test'
 
-describe 'names that are keywords of SQL', ->
-  test 'name tables, columns and indexes', ->
-    db := Schema(SQLite.open(':memory:'))
-    db.create_tables()
-    first := db.orders.insert({ group: 1, select: 'x' })
-    db.orders.insert { group: 2, parent_id: first.id }
-    assert db.orders.where((.parent?.select else '') + 'y' == 'xy').count() == 1
-    assert db.orders.where(.orders.any(.group == 2)).with_orders().first()?.orders.length == 1
+for database in DATABASES
+  describe database.name, ->
+    describe 'names that are keywords of SQL', ->
+      test 'name tables, columns and indexes', ->
+        db := Schema(await database.open('keywords'))
+        await db.create_tables()
+        first := await db.orders.insert({ group: 1, select: 'x' })
+        await db.orders.insert({ group: 2, parent_id: first.id })
+        assert await db.orders.where((.parent?.select else '') + 'y' == 'xy').count() == 1
+        found := await db.orders.where(.orders.any(.group == 2)).with_orders().first()
+        assert found?.orders.length == 1

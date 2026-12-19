@@ -1,0 +1,41 @@
+# The connection of the queries to MySQL, with the package that connects to it.
+import Connection, Row from '../src/connection'
+import MYSQL from '../src/dialect'
+import Value from '../src/values'
+import MySQL, Row as MySQLRow, Transaction, Value as Stored from 'mysql'
+export MySQL, MySQLError from 'mysql'
+
+## The connection of the queries to the database, as
+## `Schema(connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app')))`.
+export connection_of := (database: MySQL): Connection -> connected(database, -> database.close())
+
+# Of the database or of a transaction, which closes with its body.
+connected := (database: MySQL | Transaction, close: () -> void): Connection ->
+  Connection({
+    dialect: MYSQL
+    query: (sql, values) -> [row_of(row) for row in await database.query(sql, stored(values))]
+    execute: (sql, values) -> await database.execute(sql, stored(values))
+    insert: (sql, values) -> await database.execute_for_id(sql, stored(values))
+    transaction: (body) ->
+      await database.transaction((transaction) ->
+        await body(
+          connected(transaction, -> throw ValueError('a transaction closes with its body'))
+        )
+      )
+    close
+  })
+
+# A Bool as MySQL keeps it, an integer.
+stored := (values: Value[]): Stored[] -> [stored_of(value) for value in values]
+
+stored_of := (value: Value): Stored ->
+  return value unless value is Bool
+  value then 1 else 0
+
+row_of := (row: MySQLRow): Row ->
+  Row({
+    int: (name) -> row.int(name)
+    float: (name) -> row.float(name)
+    text: (name) -> row.text(name)
+    bool: (name) -> row.int(name)?.equals(1)
+  })

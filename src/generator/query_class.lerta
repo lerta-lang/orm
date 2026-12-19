@@ -24,7 +24,7 @@ export query_class := (names: Names, by_name: Map<String, Names>): String ->
     export class #{names.query_class}#{names.declared}
       args
         query: Query
-        load: (#{row}[]) -> #{loaded}[]
+        load: (#{row}[]) -> Promise<#{loaded}[]>
 
       where := (condition: Formula<(#{ref}) -> Bool, Value>): #{query} ->
         @derived(@query.where(condition))
@@ -37,15 +37,17 @@ export query_class := (names: Names, by_name: Map<String, Names>): String ->
       where_in := (column: String, ids: Int[]): #{query} ->
         @derived(@query.where_in(column, ids))
 
-      all := (): #{loaded}[] -> @load([#{names.row_function}(row) for row in @query.rows()])
-      first := (): #{loaded}? ->
-        rows := @derived(@query.narrowed(1)).all()
+      all := (): Promise<#{loaded}[]> ->
+        await @load([#{names.row_function}(row) for row in await @query.rows()])
+      first := (): Promise<#{loaded}?> ->
+        rows := await @derived(@query.narrowed(1)).all()
         rows.is_empty() then nil else rows[0]
-      count := (): Int -> @query.count()
-      delete := (): Int -> @query.delete()
-      update := (changes: Partial<#{names.new}>): Int -> @query.update(columns_of(changes))
-      insert := (row: #{names.new}): #{row} ->
-        id := @query.insert([#{inserted}])
+      count := (): Promise<Int> -> await @query.count()
+      delete := (): Promise<Int> -> await @query.delete()
+      update := (changes: Partial<#{names.new}>): Promise<Int> ->
+        await @query.update(columns_of(changes))
+      insert := (row: #{names.new}): Promise<#{row}> ->
+        id := await @query.insert([#{inserted}])
         #{row}({ #{made} })
 
       private derived := (query: Query) -> #{query}({ query, load: @load })
@@ -80,16 +82,18 @@ loader := (names: Names, other: Names, relation: RelationSpec, belongs: Bool) ->
   fields := ['id: row.id', copied..., related...].join(', ')
   found :=
     if belongs
-      "by_id(related.where_in('id', ids_of(owners, (row) -> row.#{key})).all(), (row) -> row.id)"
+      ids := "ids_of(owners, (row) -> row.#{key})"
+      "by_id(await related.where_in('id', #{ids}).all(), (row) -> row.id)"
     else
-      "grouped(related.where_in('#{key}', [row.id for row in owners]).all(), (row) -> row.#{key})"
+      ids := '[row.id for row in owners]'
+      "grouped(await related.where_in('#{key}', #{ids}).all(), (row) -> row.#{key})"
   """
 
     with_#{relation.name} := #{nested_declared}(
       related: #{other_query} = #{other.query_function}(@query)
     ): #{query} ->
       load := (rows: #{row}[]) ->
-        owners := @load(rows)
+        owners := await @load(rows)
         found := #{found}
         [#{row}#{arguments}({ #{fields} }) for row in owners]
       #{query}({ query: @query, load })

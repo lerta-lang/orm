@@ -1,8 +1,9 @@
 # What the package gives: the code generated of a schema builds on these.
 export Column, Index, Relation, Table from './src/model'
-export Connection, Query from './src/query'
+export Connection, Row from './src/connection'
+export Query from './src/query'
 export Fragment, FormulaError from './src/sql'
-export bool_of, columns_of, Value from './src/values'
+export columns_of, Value from './src/values'
 export by_id, grouped, ids_of, lookup, required from './src/loading'
 export create_statements from './src/ddl'
 export generate from './src/generator/generate'

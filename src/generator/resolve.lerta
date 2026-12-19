@@ -1,11 +1,12 @@
 # The tables of a schema's source with their relations resolved: each relation to a row type is a
 # column of its id and a belongs_to, and the table of that type has many of the rows.
 import fail, Field, is_scalar, TableSource from './source'
+import index_name, INDEX_NAME_LIMIT from '../model'
 
 export struct ColumnSpec
   name: String
   type: String
-  sql_type: String
+  length: Int?
   optional: Bool
   unique: Bool
   references: String?
@@ -29,8 +30,6 @@ export class TableSpec
     indexes: (String[], Bool)[]
   belongs_to: RelationSpec[] = []
   has_many: RelationSpec[] = []
-
-SQL_TYPES := Map([('Int', 'INTEGER'), ('Float', 'REAL'), ('Bool', 'BOOLEAN'), ('String', 'TEXT')])
 
 ## The tables, whose relations name the tables of their row types.
 export resolve := (sources: TableSource[]): TableSpec[] ->
@@ -106,6 +105,9 @@ table_of := (source: TableSource, by_row: Map<String, TableSource>) ->
           found := field else fail(index.line, "#{source.name} has no field #{name}")
           is_scalar(found) then name else "#{name}_id"
       ]
+      named := index_name(source.name, fields, index.unique)
+      if named.byte_count() > INDEX_NAME_LIMIT
+        fail index.line, "the index #{named} is named longer than #{INDEX_NAME_LIMIT} bytes"
       (fields, index.unique)
   ]
   TableSpec({ name: source.name, row: source.row, line: source.line, columns, indexes })
@@ -113,18 +115,9 @@ table_of := (source: TableSource, by_row: Map<String, TableSource>) ->
 column_of := (field: Field, by_row: Map<String, TableSource>): ColumnSpec ->
   { name, optional, unique } := field
   if is_scalar(field)
-    var sql_type = SQL_TYPES[field.type]!
-    sql_type = "VARCHAR(#{length})" if length := field.length
-    return { name, type: field.type, sql_type, optional, unique, references: nil }
+    return { name, type: field.type, length: field.length, optional, unique, references: nil }
   parent := by_row[field.type] else fail(field.line, "no table has rows of #{field.type}")
-  {
-    name: "#{name}_id"
-    type: 'Int'
-    sql_type: 'INTEGER'
-    optional
-    unique
-    references: parent.name
-  }
+  { name: "#{name}_id", type: 'Int', length: nil, optional, unique, references: parent.name }
 
 # The name of the rows that refer to another by the field: their table's, or, where the table has
 # two fields of the other's rows, the table's of the field's.

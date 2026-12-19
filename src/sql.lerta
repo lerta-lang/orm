@@ -1,5 +1,6 @@
 # The SQL of a formula: the condition or the value that it computes of a row of a table.
-import identifier, Table from './model'
+import Dialect from './dialect'
+import Table from './model'
 import Value from './values'
 import encode_json from 'std:json'
 import INFINITY from 'std:math'
@@ -7,8 +8,6 @@ import
   BinaryOperation, Formula, Function, Member, MethodCall, Otherwise, Outside, OutsideList,
   Parameter, Term, UnaryOperation, Within
 from 'std:formula'
-
-UNARY_OPERATORS := Map([('not', 'NOT '), ('-', '-'), ('~', '~')])
 
 ## A part of a statement: its SQL and the values of its `?`s, in their order.
 export struct Fragment
@@ -21,9 +20,11 @@ export struct FormulaError: Error
 
 ## The fragment of the formula of one parameter, a row of `table` named `alias` in the statement.
 export fragment_of := <F>(
-  formula: Formula<F, Value>, table: Table, alias: String, tables: Map<String, Table>
+  formula: Formula<F, Value>, table: Table, alias: String, tables: Map<String, Table>,
+  dialect: Dialect
 ): Fragment ->
   translation := Translation({
+    dialect
     tables
     outside: formula.outside
     outside_lists: formula.outside_lists
@@ -37,13 +38,11 @@ struct Bound
   table: Table
   alias: String
 
+# The operators that SQL writes as Lerta does, but for their spelling.
 OPERATORS := Map(
   [
-    ('==', 'IS')
-    ('!=', 'IS NOT')
     ('and', 'AND')
     ('or', 'OR')
-    ('in', 'IN')
     ('<', '<')
     ('<=', '<=')
     ('>', '>')
@@ -56,8 +55,11 @@ OPERATORS := Map(
   ]
 )
 
+ARITHMETIC := ['+', '-', '*', '/', '%']
+
 class Translation
   args
+    dialect: Dialect
     tables: Map<String, Table>
     outside: Value[]
     outside_lists: Value[][]
@@ -71,31 +73,22 @@ class Translation
     case term
       when Member then @member(term, scope)
       when Outside then Fragment({ sql: '?', values: [@outside[term.index]] })
-      when OutsideList then listed(@outside_lists[term.index])
+      when OutsideList
+        values := @outside_lists[term.index]
+        listed(@dialect, values, kind_of_values(values) else 'Int')
       when UnaryOperation
         operand := @sql(term.operand, scope)
-        operator := UNARY_OPERATORS[term.operator] else fail("the operator #{term.operator}")
-        Fragment({ sql: "(#{operator}#{operand.sql})", values: operand.values })
-      when BinaryOperation
-        is_join :=
-          term.operator == '+' and (@is_text(term.left, scope) or @is_text(term.right, scope))
-        operator :=
-          is_join then '||' else OPERATORS[term.operator] else fail("the operator #{term.operator}")
-        left := @sql(term.left, scope)
-        if operator == 'IN' and term.right is not OutsideList
-          right := @sql(term.right, scope)
-          return
-            sql: "(instr(#{right.sql}, #{left.sql}) > 0)"
-            values: [right.values..., left.values...]
-        compared := joined([left, @sql(term.right, scope)], " #{operator} ")
+        sql :=
+          case term.operator
+            when 'not' then "(NOT #{operand.sql})"
+            when '-' then "(-#{operand.sql})"
 
-        # The list leaves nil out, so NULL, in no list, is tested apart.
-        if operator == 'IN'
-          nil_listed := @holds_nil(term.right) then '1' else '0'
-          sql := "(CASE WHEN #{left.sql} IS NULL THEN #{nil_listed} ELSE #{compared.sql} END)"
-          Fragment({ sql, values: [left.values..., compared.values...] })
-        else
-          compared
+            # As `-x - 1`, which `~` is of two's complement, as MySQL's `~` is not, of 64 bits
+            # unsigned.
+            when '~' then "(-#{operand.sql} - 1)"
+            else fail("the operator #{term.operator}")
+        { operand..., sql }
+      when BinaryOperation then @binary(term, scope)
       when Within
         value := @sql(term.value, scope)
         first := @sql(term.first, scope)
@@ -112,8 +105,58 @@ class Translation
       else fail('a term that is no column, operator or relation')
 
   private
-    holds_nil := (term: Term): Bool ->
-      term is OutsideList and @outside_lists[term.index].any((value) -> value == nil)
+    binary := (term: BinaryOperation, scope: Map<String, Bound>): Fragment ->
+      { operator } := term
+      left := @sql(term.left, scope)
+      if operator == 'in'
+        return @within_list(term, left, scope)
+      if operator in ['==', '!=']
+        if compared := @compared_with_nil(term, scope)
+          test := operator == '==' then 'IS NULL' else 'IS NOT NULL'
+          return { compared..., sql: "(#{compared.sql} #{test})" }
+      right := @sql(term.right, scope)
+      if operator == '=='
+        return @templated(left, right, @dialect.same)
+      if operator == '!='
+        return @templated(left, right, @dialect.differs)
+      kinds := [@kind_of(term.left, scope), @kind_of(term.right, scope)]
+      if operator == '+' and kinds.any((kind) -> kind == 'String')
+        return @templated(left, right, @dialect.joined)
+      integers := kinds.all((kind) -> kind == 'Int')
+      spelled := operator == '/' and integers then @dialect.int_divide else OPERATORS[operator]
+      joined([left, right], " #{spelled else fail("the operator #{operator}")} ")
+
+    # The side compared with nil from outside, which is written IS NULL without a parameter, as
+    # MySQL finds one row of NULL at most by `<=> ?` of a unique index.
+    compared_with_nil := (term: BinaryOperation, scope: Map<String, Bound>): Fragment? ->
+      return @sql(term.left, scope) if @is_nil(term.right)
+      return @sql(term.right, scope) if @is_nil(term.left)
+      nil
+
+    is_nil := (term: Term) -> term is Outside and @outside[term.index] == nil
+
+    # `in` of a list outside the formula, or of a text, which holds the other.
+    within_list := (term: BinaryOperation, left: Fragment, scope: Map<String, Bound>): Fragment ->
+      unless term.right is OutsideList
+        right := @sql(term.right, scope)
+        return
+          sql: @dialect.contains(right.sql, left.sql)
+          values: [right.values..., left.values...]
+      values := @outside_lists[term.right.index]
+      kind := @kind_of(term.left, scope) else kind_of_values(values) else 'Int'
+      list := listed(@dialect, values, kind)
+
+      # The list leaves nil out, so NULL, in no list, is tested apart.
+      nil_listed :=
+        values.any((value) -> value == nil) then @dialect.true_sql else @dialect.false_sql
+      within := "#{left.sql} IN #{list.sql}"
+      Fragment({
+        sql: "(CASE WHEN #{left.sql} IS NULL THEN #{nil_listed} ELSE #{within} END)"
+        values: [left.values..., left.values..., list.values...]
+      })
+
+    templated := (left: Fragment, right: Fragment, write: (String, String) -> String) ->
+      Fragment({ sql: write(left.sql, right.sql), values: [left.values..., right.values...] })
 
     # A column of a row, or of the row that a row belongs to, which a subquery reads.
     member := (member: Member, scope: Map<String, Bound>): Fragment ->
@@ -121,13 +164,13 @@ class Translation
       table := @table_of(object, scope)
       is_column := name == 'id' or table.columns.any((column) -> column.name == name)
       fail "the member #{name} of #{table.name}, which is no column" unless is_column
-      return Fragment("#{@bound(object, scope).alias}.#{identifier(name)}") if object is Parameter
+      return Fragment("#{@bound(object, scope).alias}.#{@identifier(name)}") if object is Parameter
       owner := object as Member!
       relation := @table_of(owner.object, scope).belongs_to.find((each) -> each.name == owner.name)!
       key := @member(Member(owner..., name: relation.column, optional: false), scope)
       alias := @next_alias()
-      from := "#{identifier(table.name)} #{alias}"
-      sql := "(SELECT #{alias}.#{identifier(name)} FROM #{from} WHERE #{alias}.id = #{key.sql})"
+      from := "#{@identifier(table.name)} #{alias}"
+      sql := "(SELECT #{alias}.#{@identifier(name)} FROM #{from} WHERE #{alias}.id = #{key.sql})"
       { key..., sql }
 
     # `any` and `count` of the rows that a row has many of.
@@ -138,8 +181,8 @@ class Translation
       table := @tables[found.table]!
       alias := @next_alias()
       key := @member(Member(owner..., name: 'id', optional: false), scope)
-      column := "#{alias}.#{identifier(found.column)}"
-      from := "FROM #{identifier(table.name)} #{alias} WHERE #{column} = #{key.sql}"
+      column := "#{alias}.#{@identifier(found.column)}"
+      from := "FROM #{@identifier(table.name)} #{alias} WHERE #{column} = #{key.sql}"
       computed :=
         case call.name
           when 'count' then Fragment({ sql: "(SELECT COUNT(*) #{from})", values: key.values })
@@ -161,20 +204,32 @@ class Translation
         values: [key.values..., computed.values...]
       })
 
-    # Whether the term is a String, whose `+` joins: a column of text, a String outside, or what
-    # joins them.
-    is_text := (term: Term, scope: Map<String, Bound>): Bool ->
+    # The scalar that the term is, by its name in Lerta, if SQL tells: that of a column, of a value
+    # outside, or of what an operator gives of them.
+    kind_of := (term: Term, scope: Map<String, Bound>): String? ->
       case term
-        when Outside then @outside[term.index] is String
+        when Outside then kind_of_value(@outside[term.index])
         when Member
+          return 'Int' if term.name == 'id'
           table := @table_of(term.object, scope)
-          column := table.columns.find((each) -> each.name == term.name)
-          type := column?.sql_type else 'INTEGER'
-          type == 'TEXT' or type.starts_with('VARCHAR')
+          table.columns.find((each) -> each.name == term.name)?.type
+        when UnaryOperation
+          term.operator == 'not' then 'Bool' else @kind_of(term.operand, scope)
         when BinaryOperation
-          term.operator == '+' and (@is_text(term.left, scope) or @is_text(term.right, scope))
-        when Otherwise then @is_text(term.value, scope) or @is_text(term.fallback, scope)
-        else false
+          return 'Bool' unless term.operator in ARITHMETIC
+          kinds := [@kind_of(term.left, scope), @kind_of(term.right, scope)]
+          return 'String' if kinds.any((kind) -> kind == 'String')
+          return 'Float' if kinds.any((kind) -> kind == 'Float')
+          left := kinds[0] else return kinds[1]
+          left
+        when Otherwise
+          value := @kind_of(term.value, scope) else return @kind_of(term.fallback, scope)
+          value
+        when MethodCall then term.name == 'count' then 'Int' else 'Bool'
+        when Within then 'Bool'
+        else nil
+
+    identifier := (name: String) -> @dialect.identifier(name)
 
     # The table of the rows that the term is: a parameter's, or that of a relation it belongs to.
     table_of := (term: Term, scope: Map<String, Bound>): Table ->
@@ -200,12 +255,25 @@ joined := (parts: Fragment[], separators: String...) ->
 
 fail := (what: String) -> throw FormulaError("SQL cannot compute #{what}")
 
-## A list as one parameter, which SQLite unpacks: a parameter each would meet its limit of 32766.
-export listed := (values: Value[]): Fragment ->
+## A list of values as one parameter, of the column type of the kind, as the dialect unpacks it.
+export listed := (dialect: Dialect, values: Value[], kind: String): Fragment ->
   Fragment({
-    sql: '(SELECT value FROM json_each(?) WHERE value IS NOT NULL)'
+    sql: dialect.list(kind)
     values: ["[#{[json_of(value) for value in values].join(',')}]"]
   })
+
+kind_of_values := (values: Value[]) ->
+  for value in values
+    return kind if kind := kind_of_value(value)
+  nil
+
+kind_of_value := (value: Value) ->
+  case value
+    when Int then 'Int'
+    when Float then 'Float'
+    when String then 'String'
+    when Bool then 'Bool'
+    else nil
 
 json_of := (value: Value): String ->
   case value

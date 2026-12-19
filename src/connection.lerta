@@ -1,0 +1,30 @@
+# What runs the statements of the queries, of any database, as its adapter in exports/ makes it.
+import Dialect from './dialect'
+import Value from './values'
+
+## A row of a statement's result, whose columns are read by name.
+export struct Row
+  int: (String) -> Int?
+  float: (String) -> Float?
+  text: (String) -> String?
+  bool: (String) -> Bool?
+
+## A database or one of its transactions, with its SQL.
+export struct Connection
+  dialect: Dialect
+
+  ## The rows of a statement.
+  query: (String, Value[]) -> Promise<Row[]>
+
+  ## Runs a statement, and gives how many rows it changed.
+  execute: (String, Value[]) -> Promise<Int>
+
+  ## Runs an INSERT of one row, and gives its id.
+  insert: (String, Value[]) -> Promise<Int>
+
+  ## Runs the body in a transaction, of a connection of its own: commits it once the body ends, or
+  ## rolls it back if the body throws, and throws again.
+  transaction: ((Connection) -> Promise) -> Promise
+
+  ## Closes the database.
+  close: () -> void

@@ -1,7 +1,6 @@
 # fmt: off
 # Generated from a schema by orm: do not edit.
-import bool_of, by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, Table, Value from '../../exports'
-import Row from 'sqlite'
+import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, Row, Table, Value from '../../exports'
 import Formula from 'std:formula'
 
 export type Unloaded = {}
@@ -26,7 +25,7 @@ export struct NewTeam
 
 TEAMS_TABLE: Table =
   name: 'teams'
-  columns: [{ name: 'name', sql_type: 'VARCHAR(100)', optional: false, unique: true, references: nil }]
+  columns: [{ name: 'name', type: 'String', length: 100, optional: false, unique: true, references: nil }]
   belongs_to: []
   has_many: [{ name: 'people', table: 'people', column: 'team_id' }]
   indexes: []
@@ -36,7 +35,7 @@ team_of := (row: Row): Team -> Team({ id: row.int('id')!, name: row.text('name')
 export class TeamsQuery<PeopleLoaded = Unloaded>
   args
     query: Query
-    load: (Team[]) -> Team<PeopleLoaded>[]
+    load: (Team[]) -> Promise<Team<PeopleLoaded>[]>
 
   where := (condition: Formula<(TeamRef) -> Bool, Value>): TeamsQuery<PeopleLoaded> ->
     @derived(@query.where(condition))
@@ -49,15 +48,17 @@ export class TeamsQuery<PeopleLoaded = Unloaded>
   where_in := (column: String, ids: Int[]): TeamsQuery<PeopleLoaded> ->
     @derived(@query.where_in(column, ids))
 
-  all := (): Team<PeopleLoaded>[] -> @load([team_of(row) for row in @query.rows()])
-  first := (): Team<PeopleLoaded>? ->
-    rows := @derived(@query.narrowed(1)).all()
+  all := (): Promise<Team<PeopleLoaded>[]> ->
+    await @load([team_of(row) for row in await @query.rows()])
+  first := (): Promise<Team<PeopleLoaded>?> ->
+    rows := await @derived(@query.narrowed(1)).all()
     rows.is_empty() then nil else rows[0]
-  count := (): Int -> @query.count()
-  delete := (): Int -> @query.delete()
-  update := (changes: Partial<NewTeam>): Int -> @query.update(columns_of(changes))
-  insert := (row: NewTeam): Team ->
-    id := @query.insert([('name', row.name)])
+  count := (): Promise<Int> -> await @query.count()
+  delete := (): Promise<Int> -> await @query.delete()
+  update := (changes: Partial<NewTeam>): Promise<Int> ->
+    await @query.update(columns_of(changes))
+  insert := (row: NewTeam): Promise<Team> ->
+    id := await @query.insert([('name', row.name)])
     Team({ id, name: row.name, people: {} })
 
   private derived := (query: Query) -> TeamsQuery<PeopleLoaded>({ query, load: @load })
@@ -66,8 +67,8 @@ export class TeamsQuery<PeopleLoaded = Unloaded>
     related: PeopleQuery<NestedTeamLoaded> = people_query(@query)
   ): TeamsQuery<Person<NestedTeamLoaded>[]> ->
     load := (rows: Team[]) ->
-      owners := @load(rows)
-      found := grouped(related.where_in('team_id', [row.id for row in owners]).all(), (row) -> row.team_id)
+      owners := await @load(rows)
+      found := grouped(await related.where_in('team_id', [row.id for row in owners]).all(), (row) -> row.team_id)
       [Team<Person<NestedTeamLoaded>[]>({ id: row.id, name: row.name, people: found[row.id] else [] }) for row in owners]
     TeamsQuery<Person<NestedTeamLoaded>[]>({ query: @query, load })
 
@@ -98,17 +99,17 @@ export struct NewPerson
 
 PEOPLE_TABLE: Table =
   name: 'people'
-  columns: [{ name: 'name', sql_type: 'VARCHAR(100)', optional: false, unique: false, references: nil }, { name: 'age', sql_type: 'INTEGER', optional: false, unique: false, references: nil }, { name: 'active', sql_type: 'BOOLEAN', optional: false, unique: false, references: nil }, { name: 'email', sql_type: 'TEXT', optional: true, unique: true, references: nil }, { name: 'team_id', sql_type: 'INTEGER', optional: true, unique: false, references: 'teams' }]
+  columns: [{ name: 'name', type: 'String', length: 100, optional: false, unique: false, references: nil }, { name: 'age', type: 'Int', length: nil, optional: false, unique: false, references: nil }, { name: 'active', type: 'Bool', length: nil, optional: false, unique: false, references: nil }, { name: 'email', type: 'String', length: nil, optional: true, unique: true, references: nil }, { name: 'team_id', type: 'Int', length: nil, optional: true, unique: false, references: 'teams' }]
   belongs_to: [{ name: 'team', table: 'teams', column: 'team_id' }]
   has_many: []
   indexes: [{ columns: ['team_id', 'age'], unique: false }]
 
-person_of := (row: Row): Person -> Person({ id: row.int('id')!, name: row.text('name')!, age: row.int('age')!, active: bool_of(row, 'active')!, email: row.text('email'), team_id: row.int('team_id'), team: {} })
+person_of := (row: Row): Person -> Person({ id: row.int('id')!, name: row.text('name')!, age: row.int('age')!, active: row.bool('active')!, email: row.text('email'), team_id: row.int('team_id'), team: {} })
 
 export class PeopleQuery<TeamLoaded = Unloaded>
   args
     query: Query
-    load: (Person[]) -> Person<TeamLoaded>[]
+    load: (Person[]) -> Promise<Person<TeamLoaded>[]>
 
   where := (condition: Formula<(PersonRef) -> Bool, Value>): PeopleQuery<TeamLoaded> ->
     @derived(@query.where(condition))
@@ -121,15 +122,17 @@ export class PeopleQuery<TeamLoaded = Unloaded>
   where_in := (column: String, ids: Int[]): PeopleQuery<TeamLoaded> ->
     @derived(@query.where_in(column, ids))
 
-  all := (): Person<TeamLoaded>[] -> @load([person_of(row) for row in @query.rows()])
-  first := (): Person<TeamLoaded>? ->
-    rows := @derived(@query.narrowed(1)).all()
+  all := (): Promise<Person<TeamLoaded>[]> ->
+    await @load([person_of(row) for row in await @query.rows()])
+  first := (): Promise<Person<TeamLoaded>?> ->
+    rows := await @derived(@query.narrowed(1)).all()
     rows.is_empty() then nil else rows[0]
-  count := (): Int -> @query.count()
-  delete := (): Int -> @query.delete()
-  update := (changes: Partial<NewPerson>): Int -> @query.update(columns_of(changes))
-  insert := (row: NewPerson): Person ->
-    id := @query.insert([('name', row.name), ('age', row.age), ('active', row.active), ('email', row.email), ('team_id', row.team_id)])
+  count := (): Promise<Int> -> await @query.count()
+  delete := (): Promise<Int> -> await @query.delete()
+  update := (changes: Partial<NewPerson>): Promise<Int> ->
+    await @query.update(columns_of(changes))
+  insert := (row: NewPerson): Promise<Person> ->
+    id := await @query.insert([('name', row.name), ('age', row.age), ('active', row.active), ('email', row.email), ('team_id', row.team_id)])
     Person({ id, name: row.name, age: row.age, active: row.active, email: row.email, team_id: row.team_id, team: {} })
 
   private derived := (query: Query) -> PeopleQuery<TeamLoaded>({ query, load: @load })
@@ -138,8 +141,8 @@ export class PeopleQuery<TeamLoaded = Unloaded>
     related: TeamsQuery<NestedPeopleLoaded> = teams_query(@query)
   ): PeopleQuery<Team<NestedPeopleLoaded>?> ->
     load := (rows: Person[]) ->
-      owners := @load(rows)
-      found := by_id(related.where_in('id', ids_of(owners, (row) -> row.team_id)).all(), (row) -> row.id)
+      owners := await @load(rows)
+      found := by_id(await related.where_in('id', ids_of(owners, (row) -> row.team_id)).all(), (row) -> row.id)
       [Person<Team<NestedPeopleLoaded>?>({ id: row.id, name: row.name, age: row.age, active: row.active, email: row.email, team_id: row.team_id, team: lookup(found, row.team_id) }) for row in owners]
     PeopleQuery<Team<NestedPeopleLoaded>?>({ query: @query, load })
 
@@ -156,5 +159,14 @@ export class Schema
   people: PeopleQuery<Unloaded> = people_query(Query({ connection: @connection, tables: TABLES, table: PEOPLE_TABLE }))
 
   ## Creates the tables and their indexes that do not exist.
-  create_tables := (): void ->
-    @connection.execute(statement, []) for statement in create_statements([TEAMS_TABLE, PEOPLE_TABLE])
+  create_tables := (): Promise ->
+    for statement in create_statements(@connection.dialect, [TEAMS_TABLE, PEOPLE_TABLE])
+      await @connection.execute(statement, [])
+
+  ## Runs the body in a transaction, of the tables of its own connection: commits it once the
+  ## body ends, or rolls it back if the body throws, and throws again.
+  transaction := (body: (Schema) -> Promise): Promise ->
+    await @connection.transaction((connection) -> await body(Schema(connection)))
+
+  ## Closes the database.
+  close := (): void -> @connection.close()

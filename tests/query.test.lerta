@@ -1,210 +1,245 @@
+import DATABASES, Database from './databases'
 import Schema from './generated/schema'
 import FormulaError from '../exports'
-import SQLite from 'sqlite'
+import PostgreSQLError from '../exports/postgres'
 import assert_rejects, assert_throws, describe, test from 'std:test'
 
-schema := ->
-  db := Schema(SQLite.open(':memory:'))
-  db.create_tables()
-  core := db.teams.insert({ name: 'core' })
-  web := db.teams.insert({ name: 'web' })
-  db.people.insert { name: 'ann', age: 30, active: true, team_id: core.id }
-  db.people.insert { name: 'bob', age: 17, active: false, team_id: web.id }
-  db.people.insert { name: 'cid', age: 45, active: true, email: 'cid@example.com' }
+schema := (database: Database) ->
+  db := Schema(await database.open('query'))
+  await db.create_tables()
+  core := await db.teams.insert({ name: 'core' })
+  web := await db.teams.insert({ name: 'web' })
+  await db.people.insert({ name: 'ann', age: 30, active: true, team_id: core.id })
+  await db.people.insert({ name: 'bob', age: 17, active: false, team_id: web.id })
+  await db.people.insert({ name: 'cid', age: 45, active: true, email: 'cid@example.com' })
   db
 
-describe 'where', ->
-  test 'takes the rows of comparisons, and of each condition', ->
-    db := schema()
-    adults := db.people.where(.age >= 18).order_by(.name).all()
-    assert [p.name for p in adults] == ['ann', 'cid']
-    assert db.people.where(.age >= 18).where(.name != 'ann').count() == 1
-    assert db.people.where(.active and not (.age > 40 or .name == 'bob')).count() == 1
+interface Named
+  name: String
 
-  test 'compares with nil as SQL compares with NULL by IS', ->
-    db := schema()
-    assert [p.name for p in db.people.where(.email == nil).order_by(.name).all()] == ['ann', 'bob']
-    assert db.people.where(.team_id != nil).count() == 2
+names_of := <P: Named>(people: P[]) -> [p.name for p in people]
 
-  test 'tests a value in a range and in a list', ->
-    db := schema()
-    assert db.people.where(.age in 17..30).count() == 1
-    assert db.people.where(.age in 17..=30).count() == 2
-    names := ['ann', 'cid']
-    assert db.people.where(.name in names).count() == 2
-    assert db.people.where(.name not in names).count() == 1
-    emails: String?[] = [nil, 'cid@example.com']
-    assert db.people.where(.email in emails).count() == 3
-    assert db.people.where(.email not in emails).count() == 0
-    nils: String?[] = [nil]
-    assert db.people.where(.email in nils).count() == 2
-    assert db.people.where(.email not in nils).count() == 1
-    ages: Int?[] = [30, nil]
-    assert db.people.where(.age not in ages).count() == 2
-    none: String[]
-    assert db.people.where(.name in none).count() == 0
+for database in DATABASES
+  describe database.name, ->
+    describe 'where', ->
+      test 'takes the rows of comparisons, and of each condition', ->
+        db := await schema(database)
+        assert names_of(await db.people.where(.age >= 18).order_by(.name).all()) == ['ann', 'cid']
+        assert await db.people.where(.age >= 18).where(.name != 'ann').count() == 1
+        assert await db.people.where(.active and not (.age > 40 or .name == 'bob')).count() == 1
 
-  test 'reads the columns of the row that a row belongs to', ->
-    db := schema()
-    assert [p.name for p in db.people.where(.team?.name == 'core').all()] == ['ann']
-    assert db.people.where(.team?.name else 'none' == 'none').count() == 1
+      test 'compares with nil as SQL compares with NULL by IS', ->
+        db := await schema(database)
+        assert
+          names_of(await db.people.where(.email == nil).order_by(.name).all()) == ['ann', 'bob']
+        assert await db.people.where(.team_id != nil).count() == 2
 
-  test 'tests the rows that a row has many of', ->
-    db := schema()
-    assert [t.name for t in db.teams.where(.people.any(.age < 18)).all()] == ['web']
-    assert db.teams.where(.people.count() == 1).count() == 2
-    assert db.teams.where(.people.any(.team?.name == 'core')).count() == 1
+      test 'tests a value in a range and in a list', ->
+        db := await schema(database)
+        assert await db.people.where(.age in 17..30).count() == 1
+        assert await db.people.where(.age in 17..=30).count() == 2
+        names := ['ann', 'cid']
+        assert await db.people.where(.name in names).count() == 2
+        assert await db.people.where(.name not in names).count() == 1
+        emails: String?[] = [nil, 'cid@example.com']
+        assert await db.people.where(.email in emails).count() == 3
+        assert await db.people.where(.email not in emails).count() == 0
+        nils: String?[] = [nil]
+        assert await db.people.where(.email in nils).count() == 2
+        assert await db.people.where(.email not in nils).count() == 1
+        ages: Int?[] = [30, nil]
+        assert await db.people.where(.age not in ages).count() == 2
+        none: String[]
+        assert await db.people.where(.name in none).count() == 0
 
-  test 'refuses what SQL cannot compute', ->
-    db := schema()
-    assert_throws
-      FormulaError('SQL cannot compute the method starts_with of name, which is no relation')
-      -> db.people.where(.name.starts_with('a'))
-    assert_throws
-      FormulaError('SQL cannot compute the member team of people, which is no column')
-      -> db.people.where(.team == nil)
-    assert_throws FormulaError('SQL cannot compute the operator &'), ->
-      db.people.where(.age & 1 == 1)
+      test 'reads the columns of the row that a row belongs to', ->
+        db := await schema(database)
+        assert names_of(await db.people.where(.team?.name == 'core').all()) == ['ann']
+        assert await db.people.where(.team?.name else 'none' == 'none').count() == 1
 
-  test 'tests text in text', ->
-    db := schema()
-    assert db.people.where('n' in .name).count() == 1
+      test 'tests the rows that a row has many of', ->
+        db := await schema(database)
+        assert [t.name for t in await db.teams.where(.people.any(.age < 18)).all()] == ['web']
+        assert await db.teams.where(.people.count() == 1).count() == 2
+        assert await db.teams.where(.people.any(.team?.name == 'core')).count() == 1
 
-  test 'takes a list longer than SQLite takes parameters', ->
-    db := schema()
-    ages := [age for age in 0..40000]
-    assert db.people.where(.age in ages).count() == 3
+      test 'refuses what SQL cannot compute', ->
+        db := await schema(database)
+        assert_throws
+          FormulaError('SQL cannot compute the method starts_with of name, which is no relation')
+          -> db.people.where(.name.starts_with('a'))
+        assert_throws
+          FormulaError('SQL cannot compute the member team of people, which is no column')
+          -> db.people.where(.team == nil)
+        assert_throws FormulaError('SQL cannot compute the operator &'), ->
+          db.people.where(.age & 1 == 1)
 
-describe 'the order and the window', ->
-  test 'orders, limits and skips', ->
-    db := schema()
-    assert [p.name for p in db.people.order_by_desc(.age).limit(2).all()] == ['cid', 'ann']
-    assert [p.name for p in db.people.order_by(.age).offset(1).all()] == ['ann', 'cid']
-    assert db.people.order_by(.age).first()?.name == 'bob'
-    assert db.people.where(.age > 100).first() == nil
+      test 'tests text in text', ->
+        db := await schema(database)
+        assert await db.people.where('n' in .name).count() == 1
 
-describe 'relations', ->
-  test 'loads the row that a row belongs to', ->
-    db := schema()
-    people := db.people.with_team().order_by(.name).all()
-    assert [p.team?.name for p in people] == ['core', 'web', nil]
+      test 'takes a list longer than a database takes parameters', ->
+        db := await schema(database)
+        ages := [age for age in 0..70000]
+        assert await db.people.where(.age in ages).count() == 3
 
-  test 'loads the rows that a row has many of, and theirs', ->
-    db := schema()
-    teams := db.teams.with_people(db.people.with_team().order_by(.name)).order_by(.name).all()
-    names := [
-      for t in teams
-        [p.name for p in t.people]
-    ]
-    assert names == [['ann'], ['bob']]
-    assert teams[0].people[0].team?.name == 'core'
+    describe 'the order and the window', ->
+      test 'orders, limits and skips', ->
+        db := await schema(database)
+        assert names_of(await db.people.order_by_desc(.age).limit(2).all()) == ['cid', 'ann']
+        assert names_of(await db.people.order_by(.age).offset(1).all()) == ['ann', 'cid']
+        assert (await db.people.order_by(.age).first())?.name == 'bob'
+        assert await db.people.where(.age > 100).first() == nil
 
-  test 'loads more rows than SQLite takes parameters', ->
-    db := schema()
-    db.teams.insert { name: "team #{i}" } for i in 0..40000
-    assert db.teams.with_people().all().length == 40002
+    describe 'relations', ->
+      test 'loads the row that a row belongs to', ->
+        db := await schema(database)
+        people := await db.people.with_team().order_by(.name).all()
+        assert [p.team?.name for p in people] == ['core', 'web', nil]
 
-  test 'loads by a query of its own window, which is of all the rows it loads', ->
-    db := schema()
-    teams := db.teams.with_people(db.people.order_by(.name).limit(1)).order_by(.name).all()
-    assert [t.people.length for t in teams] == [1, 0]
+      test 'loads the rows that a row has many of, and theirs', ->
+        db := await schema(database)
+        people := db.people.with_team().order_by(.name)
+        teams := await db.teams.with_people(people).order_by(.name).all()
+        assert [names_of(t.people) for t in teams] == [['ann'], ['bob']]
+        assert teams[0].people[0].team?.name == 'core'
 
-describe 'changes', ->
-  test 'inserts, updates and deletes', ->
-    db := schema()
-    dan := db.people.insert({ name: 'dan', age: 20, active: false })
-    assert dan.id == 4 and dan.email == nil
-    assert db.people.where(.age < 21).update({ active: true, email: nil }) == 2
-    assert db.people.where(.active).count() == 4
-    assert db.people.where(.name == 'dan').delete() == 1
-    assert db.people.count() == 3
-    assert db.people.where(.team?.name == 'core').update({ age: 31 }) == 1
-    assert db.people.where(.team?.name == 'web').delete() == 1
+      # Of SQLite alone, whose rows are inserted fast; the list that takes the ids is that of `in`
+      # above.
+      test 'loads more rows than a database takes parameters', ->
+        return unless database.name == 'SQLite'
+        db := await schema(database)
+        await db.transaction((tx) ->
+          await tx.teams.insert({ name: "team #{i}" }) for i in 0..70000
+        )
+        assert (await db.teams.with_people().all()).length == 70002
 
-describe 'a transaction', ->
-  test 'runs the queries of a schema of its own, and rolls them back with it', ->
-    database := SQLite.open(':memory:')
-    Schema(database).create_tables()
-    await database.transaction((tx) -> Schema(tx).teams.insert({ name: 'core' }))
-    failed := database.transaction((tx) ->
-      Schema(tx).teams.insert({ name: 'web' })
-      throw ValueError('undone')
-    )
-    await assert_rejects(ValueError('undone'), failed)
-    assert [t.name for t in Schema(database).teams.all()] == ['core']
+      test 'loads by a query of its own window, which is of all the rows it loads', ->
+        db := await schema(database)
+        people := db.people.order_by(.name).limit(1)
+        teams := await db.teams.with_people(people).order_by(.name).all()
+        assert [t.people.length for t in teams] == [1, 0]
 
-describe 'more conditions', ->
-  test 'joins text by +, and compares a Bool with one outside', ->
-    db := schema()
-    assert db.people.where(.name + 'x' == 'annx').count() == 1
-    assert db.people.where((.email else '') + '!' == '!').count() == 2
-    assert db.people.where(~.age == -31).count() == 1
-    nick: String? = nil
-    assert db.people.where((nick else .name) + (nick else .name) == 'annann').count() == 1
-    yes := true
-    assert db.people.where(.active in [yes]).count() == 2
-    assert db.people.where(.active == yes).count() == 2
+      test 'loads what it gives, of all the rows at once', ->
+        db := await schema(database)
+        teams := await db.teams.with_people(db.people.where(.age > 20)).order_by(.name).all()
+        assert [t.people.length for t in teams] == [1, 0]
+        people := await db.people.with_team(db.teams.where(.name == 'web')).order_by(.name).all()
+        assert [p.team?.name for p in people] == [nil, 'web', nil]
+        assert (await db.teams.where(.name == 'none').with_people().all()).is_empty()
 
-  test 'takes conditions of relations in several wheres, in any, and orders by a relation', ->
-    db := schema()
-    assert db.people.where(.team?.name != nil).where(.team?.name != 'web').count() == 1
-    assert db.teams.where(.people.any(.team?.people.any(.age > 20) == true)).count() == 1
-    names := db.people.where(.team_id != nil).order_by_desc(.team?.name).all()
-    assert [p.name for p in names] == ['bob', 'ann']
+    describe 'changes', ->
+      test 'inserts, updates and deletes', ->
+        db := await schema(database)
+        dan := await db.people.insert({ name: 'dan', age: 20, active: false })
+        assert dan.id == 4 and dan.email == nil
+        assert await db.people.where(.age < 21).update({ active: true, email: nil }) == 2
+        assert await db.people.where(.active).count() == 4
+        assert await db.people.where(.name == 'dan').delete() == 1
+        assert await db.people.count() == 3
+        assert await db.people.where(.team?.name == 'core').update({ age: 31 }) == 1
+        assert await db.people.where(.team?.name == 'web').delete() == 1
 
-describe 'the window of counts and changes', ->
-  test 'is of count, update and delete too, and first narrows it', ->
-    db := schema()
-    assert db.people.limit(1).count() == 1
-    assert db.people.offset(2).count() == 1
-    assert db.people.limit(0).first() == nil
-    assert db.people.order_by(.age).limit(1).update({ age: 18 }) == 1
-    assert db.people.where(.age == 18).first()?.name == 'bob'
-    assert db.people.order_by_desc(.age).limit(1).delete() == 1
-    assert [p.name for p in db.people.order_by(.name).all()] == ['ann', 'bob']
+      test 'are of a Bool and of a relation, and ordered by a count of a relation', ->
+        db := await schema(database)
+        assert await db.people.where(.name == 'cid').update({ active: false, team_id: 1 }) == 1
+        assert await db.people.where(not .active).count() == 2
+        assert (await db.teams.order_by_desc(.people.count()).first())?.name == 'core'
 
-describe 'loading relations of a query given', ->
-  test 'loads what it gives, of all the rows at once', ->
-    db := schema()
-    teams := db.teams.with_people(db.people.where(.age > 20)).order_by(.name).all()
-    assert [t.people.length for t in teams] == [1, 0]
-    people := db.people.with_team(db.teams.where(.name == 'web')).order_by(.name).all()
-    assert [p.team?.name for p in people] == [nil, 'web', nil]
-    assert db.teams.where(.name == 'none').with_people().all().is_empty()
+    describe 'a transaction', ->
+      test 'runs the queries of a schema of its own, and rolls them back with it', ->
+        db := Schema(await database.open('query'))
+        await db.create_tables()
+        await db.transaction((tx) -> await tx.teams.insert({ name: 'core' }))
+        failed := db.transaction((tx) ->
+          await tx.teams.insert({ name: 'web' })
+          throw ValueError('undone')
+        )
+        await assert_rejects(ValueError('undone'), failed)
+        assert [t.name for t in await db.teams.all()] == ['core']
+        closing := db.transaction((tx) -> tx.close())
+        await assert_rejects(ValueError('a transaction closes with its body'), closing)
 
-describe 'the window', ->
-  test 'is set by limit and offset, after the conditions whatever their order', ->
-    db := schema()
-    assert db.people.offset(1).offset(1).count() == 2
-    assert
-      [p.name for p in db.people.order_by(.age).limit(2).where(.age > 20).all()] == ['ann', 'cid']
-    assert_throws ValueError('the limit -1, below 0'), -> db.people.limit(-1)
-    assert_throws ValueError('the offset -1, below 0'), -> db.people.offset(-1)
+    describe 'more conditions', ->
+      test 'joins text by +, and compares a Bool with one outside', ->
+        db := await schema(database)
+        assert await db.people.where(.name + 'x' == 'annx').count() == 1
+        assert await db.people.where((.email else '') + '!' == '!').count() == 2
+        assert await db.people.where(~.age == -31).count() == 1
+        nick: String? = nil
+        doubled := db.people.where((nick else .name) + (nick else .name) == 'annann')
+        assert await doubled.count() == 1
+        yes := true
+        assert await db.people.where(.active in [yes]).count() == 2
+        assert await db.people.where(.active == yes).count() == 2
 
-describe 'columns', ->
-  test 'are updated of a Bool and of a relation, and ordered by a count of a relation', ->
-    db := schema()
-    assert db.people.where(.name == 'cid').update({ active: false, team_id: 1 }) == 1
-    assert db.people.where(not .active).count() == 2
-    assert db.teams.order_by_desc(.people.count()).first()?.name == 'core'
-    assert db.people.where(.age / 0 >= 0 or .age % 0 >= 0).count() == 0
+      test 'takes conditions of relations in several wheres, in any, and orders by a relation', ->
+        db := await schema(database)
+        assert await db.people.where(.team?.name != nil).where(.team?.name != 'web').count() == 1
+        assert await db.teams.where(.people.any(.team?.people.any(.age > 20) == true)).count() == 1
+        people := await db.people.where(.team_id != nil).order_by_desc(.team?.name).all()
+        assert names_of(people) == ['bob', 'ann']
 
-describe 'the rows of a row that a row may not belong to', ->
-  test 'are nil without it, as in Lerta', ->
-    db := schema()
-    assert db.people.where(.team?.people.any(.age > 100) == false).count() == 2
-    assert db.people.where(.team?.people.count() == 0).count() == 0
-    assert db.people.where(.team?.people.count() == nil).count() == 1
+    describe 'the window of counts and changes', ->
+      test 'is of count, update and delete too, and first narrows it', ->
+        db := await schema(database)
+        assert await db.people.limit(1).count() == 1
+        assert await db.people.offset(2).count() == 1
+        assert await db.people.limit(0).first() == nil
+        assert await db.people.order_by(.age).limit(1).update({ age: 18 }) == 1
+        assert (await db.people.where(.age == 18).first())?.name == 'bob'
+        assert await db.people.order_by_desc(.age).limit(1).delete() == 1
+        assert names_of(await db.people.order_by(.name).all()) == ['ann', 'bob']
 
-describe 'edges', ->
-  test 'of lists, of Int arithmetic, of first and of loading none', ->
-    db := schema()
-    none: Int[]
-    assert db.people.where(.id in none).count() == 0
-    assert
-      db.people.where(
-        .age - 37 == -7 and (.age - 37) % 2 == -1 and (.age - 37) / 2 == -3
-      ).count() == 1
-    assert db.people.order_by(.age).offset(1).first()?.name == 'ann'
-    teams := db.teams.with_people(db.people.where(.age > 100)).all()
-    assert [t.people.is_empty() for t in teams] == [true, true]
+      test 'is set by limit and offset, after the conditions whatever their order', ->
+        db := await schema(database)
+        assert await db.people.offset(1).offset(1).count() == 2
+        people := await db.people.order_by(.age).limit(2).where(.age > 20).all()
+        assert names_of(people) == ['ann', 'cid']
+        assert_throws ValueError('the limit -1, below 0'), -> db.people.limit(-1)
+        assert_throws ValueError('the offset -1, below 0'), -> db.people.offset(-1)
+
+    describe 'the rows of a row that a row may not belong to', ->
+      test 'are nil without it, as in Lerta', ->
+        db := await schema(database)
+        assert await db.people.where(.team?.people.any(.age > 100) == false).count() == 2
+        assert await db.people.where(.team?.people.count() == 0).count() == 0
+        assert await db.people.where(.team?.people.count() == nil).count() == 1
+
+    describe 'edges', ->
+      test 'of lists, of Int arithmetic, of first and of loading none', ->
+        db := await schema(database)
+        none: Int[]
+        assert await db.people.where(.id in none).count() == 0
+        computed := db
+          .people
+          .where(.age - 37 == -7 and (.age - 37) % 2 == -1 and (.age - 37) / 2 == -3)
+        assert await computed.count() == 1
+        assert (await db.people.order_by(.age).offset(1).first())?.name == 'ann'
+        teams := await db.teams.with_people(db.people.where(.age > 100)).all()
+        assert [t.people.is_empty() for t in teams] == [true, true]
+
+      test
+        'of text, compared and ordered by its code points, and of / of an Int that may be nil'
+        ->
+          db := await schema(database)
+          await db.teams.insert({ name: 'Core' })
+          assert await db.teams.where(.name == 'CORE').count() == 0
+          assert await db.teams.where(.name < 'a').count() == 1
+          assert [t.name for t in await db.teams.order_by(.name).all()] == ['Core', 'core', 'web']
+          names := ['CORE']
+          assert await db.teams.where(.name in names).count() == 0
+          assert await db.people.where((.team_id else 7) / 2 == 3).count() == 1
+
+      test 'of / and % by 0, NULL but in PostgreSQL, which fails the statement', ->
+        db := await schema(database)
+        by_zero := db.people.where(.age / 0 >= 0 or .age % 0 >= 0)
+        if database.name != 'PostgreSQL'
+          assert await by_zero.count() == 0
+          return
+        var code = ''
+        try
+          await by_zero.count()
+        catch error: PostgreSQLError
+          code = error.code
+        assert code == '22012'

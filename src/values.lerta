@@ -1,18 +1,8 @@
-# The values that a query takes, and their conversion to SQLite's.
-import Row, Value as Stored from 'sqlite'
+# The values that a query takes.
 import serialize, Serializable, ShapeKind, WriteFailure from 'std:serialize'
 
 ## A value of a column, as the formulas of the queries take it from outside them.
 export type Value = (Int | Float | String | Bool)?
-
-export stored := (value: Value): Stored ->
-  if value is Bool
-    value then 1 else 0
-  else
-    value
-
-## The value of a column of `Bool`, which SQLite keeps as an integer.
-export bool_of := (row: Row, name: String): Bool? -> row.int(name)?.equals(1)
 
 ## The columns that a Partial of a row's fields gives, by their names, in their order.
 export columns_of := <P: Serializable>(changes: P): (String, Value)[] ->

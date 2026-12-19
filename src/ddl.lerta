@@ -1,30 +1,70 @@
 # The statements that create the tables of a schema.
-import Column, identifier, Table from './model'
+import Dialect from './dialect'
+import Column, Index, index_name as name_of, Table from './model'
 
-## CREATE TABLE and CREATE INDEX of each table.
-export create_statements := (tables: Table[]): String[] ->
-  [statement for table in tables for statement in statements_of(table)]
+## CREATE TABLE and CREATE INDEX of each table, a table after those that it refers to, which the
+## database checks there: of tables that refer to each other, the database refuses the first.
+export create_statements := (dialect: Dialect, tables: Table[]): String[] ->
+  [statement for table in ordered(tables) for statement in statements_of(dialect, table)]
 
-statements_of := (table: Table) ->
-  name := identifier(table.name)
-  columns := ['id INTEGER PRIMARY KEY'] + [definition(column) for column in table.columns]
-  create := "CREATE TABLE IF NOT EXISTS #{name} (#{columns.join(', ')})"
-
-  # An index is named by its kind and its columns, which `__` parts, as no name has it, so that an
-  # index of other columns is of another name.
+statements_of := (dialect: Dialect, table: Table) ->
+  name := dialect.identifier(table.name)
+  columns := [
+    for column in table.columns
+      definition(dialect, column)
+  ]
+  keys := [
+    for column in table.columns when column.references != nil
+      key := dialect.identifier(column.name)
+      "FOREIGN KEY (#{key}) REFERENCES #{dialect.identifier(column.references)}(id)"
+  ]
+  inline := [
+    for index in table.indexes when dialect.inline_indexes
+      "#{kind_of(index)} #{index_name(dialect, table, index)} (#{index_columns(dialect, index)})"
+  ]
+  parts := ["id #{dialect.id_column}", columns..., keys..., inline...]
+  create := "CREATE TABLE IF NOT EXISTS #{name} (#{parts.join(', ')})"
+  return [create] if dialect.inline_indexes
   indexes := [
     for index in table.indexes
-      kind := index.unique then 'UNIQUE INDEX' else 'INDEX'
-      columns_of := [identifier(column) for column in index.columns].join(', ')
-      suffix := index.unique then 'unique' else 'index'
-      indexed := identifier([table.name, index.columns..., suffix].join('__'))
-      "CREATE #{kind} IF NOT EXISTS #{indexed} ON #{name} (#{columns_of})"
+      indexed := "#{index_name(dialect, table, index)} ON #{name}"
+      "CREATE #{kind_of(index)} IF NOT EXISTS #{indexed} (#{index_columns(dialect, index)})"
   ]
   [create, indexes...]
 
-definition := (column: Column) ->
-  parts := [identifier(column.name), column.sql_type]
+kind_of := (index: Index) -> index.unique then 'UNIQUE INDEX' else 'INDEX'
+
+index_name := (dialect: Dialect, table: Table, index: Index) ->
+  dialect.identifier(name_of(table.name, index.columns, index.unique))
+
+index_columns := (dialect: Dialect, index: Index) ->
+  [dialect.identifier(column) for column in index.columns].join(', ')
+
+definition := (dialect: Dialect, column: Column) ->
+  parts := [dialect.identifier(column.name), dialect.type_of(column.type, column.length)]
   parts.push 'NOT NULL' unless column.optional
   parts.push 'UNIQUE' if column.unique
-  parts.push "REFERENCES #{identifier(table)}(id)" if table := column.references
   parts.join(' ')
+
+# The tables, each after the others that it refers to, in their order otherwise; of tables that
+# refer to each other, the first left.
+ordered := (tables: Table[]) ->
+  done: String[]
+  result: Table[]
+  var left = tables
+  until left.is_empty()
+    ready := [
+      for table in left when refers_to_none(table, done)
+        table
+    ]
+    for table in ready.is_empty() then [left[0]] else ready
+      result.push table
+      done.push table.name
+    left = [table for table in left when table.name not in done]
+  result
+
+refers_to_none := (table: Table, done: String[]) ->
+  table.columns.all((column) ->
+    referred := column.references else return true
+    referred == table.name or referred in done
+  )

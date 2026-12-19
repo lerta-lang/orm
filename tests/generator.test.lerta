@@ -22,6 +22,12 @@ describe 'generate', ->
   test 'refuses a source that it cannot read', ->
     refused '  name: String', 'line 1: a field outside a table'
     refused '# none', 'line 1: no tables'
+    long := 'a_long_name_of_a_column'
+    fields := "  #{long}_one: Int\n  #{long}_two: Int"
+    named := "people__#{long}_one__#{long}_two__index"
+    refused
+      "table people: Person\n#{fields}\n  index (#{long}_one, #{long}_two)"
+      "line 4: the index #{named} is named longer than 63 bytes"
     refused "table sqlite_x: X\n  n: Int", 'line 1: sqlite_x is a name that SQLite keeps for itself'
     refused "table if: X\n  n: Int", 'line 1: if is a keyword of Lerta, which names nothing'
     refused

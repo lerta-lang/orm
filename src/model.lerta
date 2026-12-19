@@ -1,10 +1,11 @@
 # The tables of a schema as the generated code describes them to the queries.
 
-## A column, as CREATE TABLE declares it: `sql_type` as `INTEGER` or `VARCHAR(100)`, and the table
-## that it refers to, if it is a foreign key.
+## A column, as CREATE TABLE declares it: `type` the name of its scalar in Lerta, as `Int`, with the
+## length of a String that has one, and the table that it refers to, if it is a foreign key.
 export struct Column
   name: String
-  sql_type: String
+  type: String
+  length: Int?
   optional: Bool
   unique: Bool
   references: String?
@@ -28,6 +29,10 @@ export struct Table
   has_many: Relation[]
   indexes: Index[]
 
-## The name as SQL reads it, quoted, so that a keyword is a name too: the schema's names are of
-## letters, digits and `_` alone.
-export identifier := (name: String): String -> "\"#{name}\""
+## The name of an index of the table: its columns and its kind, which `__` parts, as no name has it,
+## so that an index of other columns is of another name.
+export index_name := (table: String, columns: String[], unique: Bool): String ->
+  [table, columns..., unique then 'unique' else 'index'].join('__')
+
+## The longest name of an index, in bytes, as PostgreSQL cuts a longer one, and MySQL refuses it.
+export INDEX_NAME_LIMIT := 63
