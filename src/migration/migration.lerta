@@ -1,0 +1,329 @@
+# The migrations of a database: the steps that alter its tables, each applied once, in their
+# order, as the table orm_migrations records.
+import column_changed, index_dropped, index_renamed, key_added, key_dropped from './alter'
+import key_renamed, rebuilt, table_renamed from './alter'
+import Connection, Row from '../connection'
+import column_definition, create_index, table_statements from '../ddl'
+import Column, foreign_key_name, Index, indexes_of, Table from '../model'
+import Value from '../values'
+import argv from 'std:process'
+import UTCDateTime from 'std:time'
+
+## What is wrong with the migrations, or with a step that alters a table it has not.
+export struct MigrationError: Error
+  message: String
+
+## A step of the migrations, by the name of its module, which `up` alters the tables by.
+export struct MigrationStep
+  id: String
+  up: (Migration) -> Promise
+
+## What a step alters the tables by. A step that was applied before runs again, without its
+## statements, so that the migration knows the tables as the steps declared them: of a rename,
+## the names of their indexes, and of SQLite, which alters a column by a new table, all of it.
+export class Migration
+  args
+    private var connection: Connection
+  private
+    var tables: Table[] = []
+    var applying = false
+
+  ## Creates a table of the columns, with the indexes.
+  create_table := (name: String, columns: Column[], { indexes: Index[] = [] }): Promise ->
+    table := Table({ name, columns, belongs_to: [], has_many: [], indexes })
+    @tables.push table
+    await @run(table_statements(@dialect(), table))
+
+  drop_table := (name: String): Promise ->
+    @table name
+    @tables = [table for table in @tables when table.name != name]
+    await @run(["DROP TABLE #{@quoted(name)}"])
+
+  ## Renames a table, with its indexes and foreign keys, which are named by it.
+  rename_table := (from: String, to: String): Promise ->
+    old := @table(from)
+    new := retargeted({ old..., name: to }, from, to)
+    @tables = [
+      for table in @tables
+        if table.name == from
+          new
+        else
+          retargeted(table, from, to)
+    ]
+    dialect := @dialect()
+    indexes := [
+      for (before, after) in indexes_of(old).zip(indexes_of(new))
+        for statement in index_renamed(dialect, from, before, to, after)
+          statement
+    ]
+    keys := [
+      for column in new.columns when column.references != nil
+        for statement in key_renamed(dialect, to, foreign_key_name(from, column.name), column)
+          statement
+    ]
+    await @run([table_renamed(dialect, from, to), indexes..., keys...])
+
+  ## Adds a column to a table, of the value in the rows that it has, which a column that is not
+  ## optional needs where there are any.
+  add_column := (table: String, column: Column, { value: Value }): Promise ->
+    old := @table(table)
+    @put { old..., columns: [old.columns..., column] }
+    dialect := @dialect()
+    added := "ALTER TABLE #{@quoted(table)} ADD COLUMN"
+    optional := column_definition(dialect, { column..., optional: true })
+
+    # SQLite adds no constraint to a table but with its column.
+    var statement = "#{added} #{optional}"
+    if column.references != nil and dialect.engine == SQLITE
+      statement += " REFERENCES #{@quoted(column.references)}(id)"
+    await @run([statement])
+    if value != nil and @applying
+      placeholder := dialect.numbered then '$1' else '?'
+      sql := "UPDATE #{@quoted(table)} SET #{@quoted(column.name)} = #{placeholder}"
+      await @connection.execute(sql, [value])
+    await @run(@completed(table, column))
+
+  ## Drops a column of a table, with the indexes of it.
+  drop_column := (table: String, name: String): Promise ->
+    old := @table(table)
+    column := @column(old, name)
+    new := Table(
+      old...
+      columns: [column for column in old.columns when column.name != name]
+      indexes: [index for index in old.indexes when name not in index.columns]
+    )
+    @put new
+    dialect := @dialect()
+    if dialect.engine == SQLITE
+      return await @run(rebuilt(dialect, new))
+    key: String[]
+    if column.references != nil
+      key.push key_dropped(dialect, table, name)
+    indexes := [
+      for index in indexes_of(old) when name in index.columns
+        index_dropped(dialect, table, index)
+    ]
+    dropped := "ALTER TABLE #{@quoted(table)} DROP COLUMN #{@quoted(name)}"
+    await @run([key..., indexes..., dropped])
+
+  ## Renames a column of a table, with its indexes and its foreign key, which are named by it.
+  rename_column := (table: String, from: String, to: String): Promise ->
+    old := @table(table)
+    found := @column(old, from)
+    column := Column(found..., name: to)
+    renamed := (columns: String[]) ->
+      [
+        for name in columns
+          name == from then to else name
+      ]
+    new := Table(
+      old...
+      columns: [
+        for named in old.columns
+          named.name == from then column else named
+      ]
+      indexes: [
+        for index in old.indexes
+          { index..., columns: renamed(index.columns) }
+      ]
+    )
+    @put new
+    dialect := @dialect()
+    indexes := [
+      for (before, after) in indexes_of(old).zip(indexes_of(new)) when from in before.columns
+        for statement in index_renamed(dialect, table, before, table, after)
+          statement
+    ]
+    keys: String[]
+    if column.references != nil
+      keys.append key_renamed(dialect, table, foreign_key_name(table, from), column)
+    altered := "ALTER TABLE #{@quoted(table)} RENAME COLUMN #{@quoted(from)} TO #{@quoted(to)}"
+    await @run([altered, indexes..., keys...])
+
+  ## Declares a column of a table anew, by its name: its type, its length, whether it is optional
+  ## and whether it is unique, but not what it refers to, which a column dropped and added
+  ## changes.
+  change_column := (table: String, column: Column): Promise ->
+    old := @table(table)
+    before := @column(old, column.name)
+    unless before.references == column.references
+      throw MigrationError("#{table}.#{column.name} refers to another table: drop it and add it")
+
+    # MySQL changes no type of a column of a foreign key.
+    if column.references != nil and before.type != column.type
+      throw MigrationError("#{table}.#{column.name} refers to a table: its type stays")
+    new := Table(
+      old...
+      columns: [
+        for named in old.columns
+          named.name == column.name then column else named
+      ]
+    )
+    @put new
+    dialect := @dialect()
+    if dialect.engine == SQLITE
+      return await @run(rebuilt(dialect, new))
+    unique := Index({ columns: [column.name], unique: true })
+    statements: String[]
+    if before.unique and not column.unique
+      statements.push index_dropped(dialect, table, unique)
+    statements.append column_changed(dialect, table, column)
+    if column.unique and not before.unique
+      statements.push create_index(dialect, table, unique)
+    await @run(statements)
+
+  create_index := (table: String, index: Index): Promise ->
+    old := @table(table)
+    @put { old..., indexes: [old.indexes..., index] }
+    await @run([create_index(@dialect(), table, index)])
+
+  drop_index := (table: String, index: Index): Promise ->
+    old := @table(table)
+    unless index in old.indexes
+      throw MigrationError("#{table} has no index of #{index.columns.join(', ')}")
+    @put { old..., indexes: [named for named in old.indexes when named != index] }
+    await @run([index_dropped(@dialect(), table, index)])
+
+  ## Runs a statement of its own, and gives how many rows it changed: of a step applied before,
+  ## none, as it is not run again.
+  execute := (sql: String, values: Value[] = []): Promise<Int> ->
+    return 0 unless @applying
+    await @connection.execute(sql, values)
+
+  ## The rows of a statement of its own: of a step applied before, none, as it is not run again.
+  query := (sql: String, values: Value[] = []): Promise<Row[]> ->
+    return [] unless @applying
+    await @connection.query(sql, values)
+
+  private
+    dialect := -> @connection.dialect
+
+    quoted := (name: String) -> @dialect().identifier(name)
+
+    run := (statements: String[]) ->
+      return unless @applying
+      await @connection.execute(statement, []) for statement in statements
+
+    table := (name: String): Table ->
+      @tables.find((table) -> table.name == name) else throw MigrationError("no table #{name}")
+
+    column := (table: Table, name: String): Column ->
+      table.columns.find((column) -> column.name == name) else throw MigrationError(
+        "#{table.name} has no column #{name}"
+      )
+
+    put := (table: Table) ->
+      @tables = [
+        for named in @tables
+          named.name == table.name then table else named
+      ]
+
+    # After a column is added as optional, and given its value: the rest of its declaration.
+    completed := (table: String, column: Column): String[] ->
+      dialect := @dialect()
+      unique := Index({ columns: [column.name], unique: true })
+      indexes: String[]
+      if column.unique
+        indexes.push create_index(dialect, table, unique)
+      if dialect.engine == SQLITE
+        return column.optional then indexes else rebuilt(dialect, @table(table))
+      statements: String[]
+      unless column.optional
+        statements.append column_changed(dialect, table, column)
+      if column.references != nil
+        statements.push key_added(dialect, table, column)
+      [statements..., indexes...]
+
+# The table, of its columns that referred to a table renamed so referring to it by its new name.
+retargeted := (table: Table, from: String, to: String) ->
+  columns := [
+    for column in table.columns
+      if column.references == from
+        Column(column..., references: to)
+      else
+        column
+  ]
+  Table(table..., columns: columns)
+
+## Applies the steps that the database has not, in their order, each in a transaction where the
+## database alters its tables in one: of MySQL, which commits each statement, a step that fails
+## leaves those before it applied. Gives the ids of the steps applied.
+export migrate := (connection: Connection, steps: MigrationStep[]): Promise<String[]> ->
+  recorded := await recorded_ids(connection, steps)
+  migration := Migration(connection)
+  applied: String[]
+  for step in steps
+    migration.applying = step.id not in recorded
+    unless migration.applying
+      await step.up(migration)
+      continue
+    apply := (inner: Connection): Promise ->
+      migration.connection = inner
+      await step.up(migration)
+      sql := "INSERT INTO orm_migrations (id, applied_at) VALUES (#{placeholders(inner, 2)})"
+      await inner.execute(sql, [step.id, UTCDateTime.now()])
+    case connection.dialect.engine
+      when MYSQL then await apply(connection)
+      when SQLITE then await sqlite_applied(connection, apply)
+      when POSTGRES then await connection.transaction(apply)
+    migration.connection = connection
+    applied.push step.id
+  applied
+
+## Applies the steps, as `migrate`, or with `--status` among the arguments of the program, prints
+## each step's id after whether it is applied or pending: what a program that migrates runs, of
+## the connection that `connect` gives, which it closes.
+export run_migrations := (connect: () -> Promise<Connection>, steps: MigrationStep[]): Promise ->
+  connection := await connect()
+  try
+    if '--status' in argv
+      recorded := await recorded_ids(connection, steps)
+      print "#{step.id in recorded then 'applied' else 'pending'} #{step.id}" for step in steps
+    else
+      print "applied #{id}" for id in await migrate(connection, steps)
+  finally
+    connection.close()
+
+# The ids that orm_migrations records, which it is created to, of steps that are each among the
+# steps, before those that are not recorded, as a step is applied after those before it.
+recorded_ids := (connection: Connection, steps: MigrationStep[]) ->
+  dialect := connection.dialect
+  id := dialect.type_of('String', 255)
+  applied_at := dialect.type_of('UTCDateTime', nil)
+  columns := "id #{id} PRIMARY KEY, applied_at #{applied_at} NOT NULL"
+  await connection.execute("CREATE TABLE IF NOT EXISTS orm_migrations (#{columns})", [])
+  rows := await connection.query('SELECT id FROM orm_migrations', [])
+  recorded := [row.text('id')! for row in rows]
+  ids := [step.id for step in steps]
+  unknown := recorded.find((id) -> id not in ids)
+  throw MigrationError("#{unknown} is applied, but is no step of the migrations") if unknown != nil
+  pending := ids.find((id) -> id not in recorded) else return recorded
+  first := ids.index_of(pending)!
+  later := ids.find((id) -> id in recorded and ids.index_of(id)! > first)
+  throw MigrationError("#{later} is applied, but #{pending} before it is not") if later != nil
+  recorded
+
+# Of SQLite, which counts the rows that refer to a table dropped as broken, as a rebuild drops one:
+# with its foreign keys checked once the step is applied instead, before it commits, as they can
+# be turned off only outside a transaction.
+sqlite_applied := (connection: Connection, apply: (Connection) -> Promise) ->
+  checked := (await connection.query('PRAGMA foreign_keys', []))[0].int('foreign_keys') == 1
+  await connection.execute('PRAGMA foreign_keys = OFF', [])
+  try
+    await connection.transaction((inner) ->
+      await apply(inner)
+      broken := await inner.query('PRAGMA foreign_key_check', [])
+      unless broken.is_empty()
+        table := broken[0].text('table')!
+        throw MigrationError("rows of #{table} refer to rows that the step leaves none of")
+    )
+  finally
+    await connection.execute('PRAGMA foreign_keys = ON', []) if checked
+
+placeholders := (connection: Connection, count: Int) ->
+  numbered := connection.dialect.numbered
+  placeholders := [
+    for index in 0..count
+      numbered then "$#{index + 1}" else '?'
+  ]
+  placeholders.join(', ')

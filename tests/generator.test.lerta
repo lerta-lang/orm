@@ -85,3 +85,23 @@ describe 'generate', ->
 
   test 'names a table apart from its rows, whatever their case', ->
     assert generate("table a: A\n  y: Int").contains('A_TABLE: Table =')
+
+describe 'names', ->
+  test 'of foreign keys longer than the databases take are refused', ->
+    long := 'a'.repeat(45)
+    source := "table people: Person\n  name: String\ntable #{long}: Long\n  owner_of_it: Person\n"
+    assert_throws
+      SchemaError(
+        "line 4: the foreign key #{long}__owner_of_it_id__fkey is named longer than 63 bytes"
+      )
+      -> generate(source)
+
+  test 'of unique columns longer than the databases take are refused', ->
+    long := 'a'.repeat(50)
+    source := "table people: Person\n  #{long}: String unique\n"
+    message := "line 2: the index people__#{long}__unique is named longer than 63 bytes"
+    assert_throws SchemaError(message), -> generate(source)
+
+  test 'of an index of a unique column alone are refused', ->
+    source := "table people: Person\n  email: String unique\n  unique (email)\n"
+    assert_throws SchemaError('line 3: email is unique already'), -> generate(source)

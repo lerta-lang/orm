@@ -1,0 +1,169 @@
+import DATABASES, Database from './databases'
+import Connection from '../src/connection'
+import migrate, MigrationError, MigrationStep from '../src/migration/migration'
+import Column, Index from '../src/model'
+import assert_rejects, describe, test from 'std:test'
+
+# Of SQLite, with its foreign keys checked, as it checks none by default.
+opened := (database: Database, name: String) ->
+  connection := await database.open("migration_#{name}", '+00:00')
+  await connection.execute('PRAGMA foreign_keys = ON', []) if database.name == 'SQLite'
+  connection
+
+names := (connection: Connection, sql: String) ->
+  [row.text('name')! for row in await connection.query(sql, [])]
+
+# Whether the database refuses the statement.
+refuses := (connection: Connection, sql: String) ->
+  try
+    await connection.execute(sql, [])
+  catch _: Error
+    return true
+  false
+
+texts := (connection: Connection, table: String, column: String) ->
+  names(connection, "SELECT #{column} AS name FROM #{table} ORDER BY id")
+
+CREATE: MigrationStep =
+  id: '0001_create'
+  up: (m) ->
+    await m.create_table(
+      'people'
+      [Column({ name: 'name', type: 'String', length: 100 })]
+      indexes: [Index({ columns: ['name'], unique: false })]
+    )
+    await m.create_table(
+      'articles'
+      [
+        Column({ name: 'title', type: 'String', unique: true })
+        Column({ name: 'author_id', type: 'Int', references: 'people' })
+      ]
+    )
+
+SEED: MigrationStep =
+  id: '0002_seed'
+  up: (m) ->
+    await m.execute("INSERT INTO people (name) VALUES ('ann')")
+    await m.execute("INSERT INTO articles (title, author_id) VALUES ('a', 1)")
+
+ALTER: MigrationStep =
+  id: '0003_alter'
+  up: (m) ->
+    await m.add_column('people', Column({ name: 'age', type: 'Int' }), value: 30)
+    await m.add_column('people', Column({ name: 'nick', type: 'String', optional: true }))
+    await m.rename_column('people', 'name', 'full_name')
+    await m.change_column(
+      'people'
+      Column({ name: 'nick', type: 'String', unique: true, optional: true })
+    )
+    await m.rename_table('articles', 'posts')
+    await m.rename_column('posts', 'author_id', 'writer_id')
+    await m.drop_column('people', 'nick')
+    await m.create_index('posts', Index({ columns: ['writer_id', 'title'], unique: true }))
+
+CHANGE: MigrationStep =
+  id: '0004_change'
+  up: (m) ->
+    await m.drop_index('posts', Index({ columns: ['writer_id', 'title'], unique: true }))
+    await m.change_column('people', Column({ name: 'age', type: 'Float', optional: true }))
+    await m.create_table('tags', [Column({ name: 'name', type: 'String' })])
+    await m.drop_table('tags')
+
+KEYS: MigrationStep =
+  id: '0005_keys'
+  up: (m) ->
+    await m.add_column(
+      'posts'
+      Column({ name: 'editor_id', type: 'Int', references: 'people', unique: true })
+      value: 1
+    )
+    await m.change_column('posts', Column({ name: 'title', type: 'String' }))
+    await m.drop_column('posts', 'writer_id')
+
+for database in DATABASES
+  describe database.name, ->
+    test 'applies the steps in their order, and those that are new only once more', ->
+      connection := await opened(database, 'apply')
+      assert await migrate(connection, [CREATE, SEED]) == ['0001_create', '0002_seed']
+      assert await migrate(connection, [CREATE, SEED, ALTER]) == ['0003_alter']
+      assert (await migrate(connection, [CREATE, SEED, ALTER])).is_empty()
+      assert await texts(connection, 'people', 'full_name') == ['ann']
+      ages := await connection.query('SELECT age FROM people', [])
+      assert ages[0].int('age') == 30
+      assert await texts(connection, 'posts', 'title') == ['a']
+
+    test 'keeps the indexes and the foreign keys of what it renames', ->
+      connection := await opened(database, 'keys')
+      await migrate(connection, [CREATE, SEED, ALTER])
+      assert await refuses(connection, "INSERT INTO posts (title, writer_id) VALUES ('a', 1)")
+      assert await refuses(connection, "INSERT INTO posts (title, writer_id) VALUES ('b', 9)")
+      assert await refuses(connection, "INSERT INTO people (full_name) VALUES ('bob')")
+      assert not await refuses(connection, "INSERT INTO posts (title, writer_id) VALUES ('b', 1)")
+
+    test 'changes the type of a column and whether it is optional, keeping the rows', ->
+      connection := await opened(database, 'change')
+      await migrate(connection, [CREATE, SEED, ALTER, CHANGE])
+      await connection.execute("INSERT INTO people (full_name, age) VALUES ('bob', NULL)", [])
+      ages := await connection.query('SELECT age FROM people ORDER BY id', [])
+      assert [row.float('age') for row in ages] == [30.0, nil]
+      assert await texts(connection, 'posts', 'title') == ['a']
+      assert not await refuses(connection, "INSERT INTO posts (title, writer_id) VALUES ('b', 1)")
+      assert await refuses(connection, 'SELECT * FROM tags')
+
+    test 'adds and drops columns of foreign keys and unique ones', ->
+      connection := await opened(database, 'foreign')
+      await migrate(connection, [CREATE, SEED, ALTER, CHANGE, KEYS])
+      await connection.execute("INSERT INTO people (full_name, age) VALUES ('bob', 1)", [])
+      assert await refuses(connection, "INSERT INTO posts (title) VALUES ('b')")
+      assert await refuses(connection, "INSERT INTO posts (title, editor_id) VALUES ('b', 1)")
+      assert await refuses(connection, "INSERT INTO posts (title, editor_id) VALUES ('b', 9)")
+      assert not await refuses(connection, "INSERT INTO posts (title, editor_id) VALUES ('a', 2)")
+      assert await refuses(connection, 'SELECT writer_id FROM posts')
+
+    test 'renames a table that refers to itself, with its foreign key', ->
+      connection := await opened(database, 'itself')
+      step: MigrationStep =
+        id: 'nodes'
+        up: (m) ->
+          await m.create_table(
+            'nodes'
+            [Column({ name: 'parent_id', type: 'Int', references: 'nodes', optional: true })]
+          )
+          await m.rename_table('nodes', 'items')
+      await migrate(connection, [step])
+      await connection.execute('INSERT INTO items (parent_id) VALUES (NULL)', [])
+      assert not await refuses(connection, 'INSERT INTO items (parent_id) VALUES (1)')
+      assert await refuses(connection, 'INSERT INTO items (parent_id) VALUES (9)')
+
+    test 'refuses to alter what the tables have not', ->
+      connection := await opened(database, 'missing')
+      await migrate(connection, [CREATE])
+      steps: MigrationStep[] =
+        { id: 'a', up: (m) -> await m.add_column('nobody', Column({ name: 'x', type: 'Int' })) }
+        { id: 'b', up: (m) -> await m.drop_column('people', 'nothing') }
+        { id: 'c', up: (m) ->
+          await m.drop_index('people', Index({ columns: ['name'], unique: true }))
+        }
+        { id: 'd', up: (m) ->
+          await m.change_column('articles', Column({ name: 'author_id', type: 'Int' }))
+        }
+        { id: 'e', up: (m) ->
+          column := Column({ name: 'author_id', type: 'String', references: 'people' })
+          await m.change_column('articles', column)
+        }
+      messages :=
+        'no table nobody'
+        'people has no column nothing'
+        'people has no index of name'
+        'articles.author_id refers to another table: drop it and add it'
+        'articles.author_id refers to a table: its type stays'
+      for (step, message) in steps.zip(messages)
+        await assert_rejects(MigrationError(message), migrate(connection, [CREATE, step]))
+
+    test 'refuses a step that is applied but not among the steps', ->
+      connection := await opened(database, 'unknown')
+      await migrate(connection, [CREATE, SEED])
+      unknown := MigrationError('0002_seed is applied, but is no step of the migrations')
+      await assert_rejects(unknown, migrate(connection, [CREATE]))
+      later := MigrationError('0002_seed is applied, but 0003_alter before it is not')
+      await assert_rejects(later, migrate(connection, [CREATE, ALTER, SEED]))

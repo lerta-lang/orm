@@ -1,0 +1,86 @@
+# The statements by which a migration alters a table, as each database writes them.
+import column_definition, create_index, create_table, foreign_key, index_name from '../ddl'
+import Dialect from '../dialect'
+import Column, foreign_key_name, Index, index_name as name_of, indexes_of, Table from '../model'
+
+## The statements that rebuild the table as it is declared, of SQLite, which alters no column but
+## by a new table: of the rows of the old one, the columns that the table keeps.
+export rebuilt := (dialect: Dialect, table: Table): String[] ->
+  new := dialect.identifier("#{table.name}__orm_new")
+  old := dialect.identifier(table.name)
+  names := ['id'] + [column.name for column in table.columns]
+  columns := [dialect.identifier(name) for name in names].join(', ')
+  indexes := [
+    for index in indexes_of(table)
+      create_index(dialect, table.name, index)
+  ]
+  [
+    create_table(dialect, table, "#{table.name}__orm_new")
+    "INSERT INTO #{new} (#{columns}) SELECT #{columns} FROM #{old}"
+    "DROP TABLE #{old}"
+    "ALTER TABLE #{new} RENAME TO #{old}"
+    indexes...
+  ]
+
+## The statement that renames a table, apart from its indexes and its foreign keys.
+export table_renamed := (dialect: Dialect, from: String, to: String): String ->
+  old := dialect.identifier(from)
+  new := dialect.identifier(to)
+  return "RENAME TABLE #{old} TO #{new}" if dialect.engine == MYSQL
+  "ALTER TABLE #{old} RENAME TO #{new}"
+
+## The statements that rename an index of a table renamed, or of a column of it renamed, by the
+## table's name and the index as they were.
+export index_renamed := (
+  dialect: Dialect, old_table: String, old_index: Index, table: String, index: Index
+): String[] ->
+  old := dialect.identifier(name_of(old_table, old_index.columns, old_index.unique))
+  new := index_name(dialect, table, index)
+  case dialect.engine
+    when MYSQL then ["ALTER TABLE #{dialect.identifier(table)} RENAME INDEX #{old} TO #{new}"]
+    when POSTGRES then ["ALTER INDEX #{old} RENAME TO #{new}"]
+    when SQLITE then ["DROP INDEX #{old}", create_index(dialect, table, index)]
+
+## The statements that rename the foreign key of a column of the table, by the name that it had:
+## of SQLite none, as a rebuild names it anew.
+export key_renamed := (dialect: Dialect, table: String, before: String, column: Column): String[] ->
+  altered := "ALTER TABLE #{dialect.identifier(table)}"
+  old := dialect.identifier(before)
+  new := dialect.identifier(foreign_key_name(table, column.name))
+  case dialect.engine
+    when MYSQL
+      [
+        "#{altered} DROP FOREIGN KEY #{old}"
+        "#{altered} RENAME INDEX #{old} TO #{new}"
+        "#{altered} ADD #{foreign_key(dialect, table, column)[1]}"
+      ]
+    when POSTGRES then ["#{altered} RENAME CONSTRAINT #{old} TO #{new}"]
+    when SQLITE then []
+
+## The statement that drops an index of the table.
+export index_dropped := (dialect: Dialect, table: String, index: Index): String ->
+  name := index_name(dialect, table, index)
+  return "DROP INDEX #{name} ON #{dialect.identifier(table)}" if dialect.engine == MYSQL
+  "DROP INDEX #{name}"
+
+## The statement that drops the foreign key of a column of the table, of MySQL and PostgreSQL.
+export key_dropped := (dialect: Dialect, table: String, column: String): String ->
+  name := dialect.identifier(foreign_key_name(table, column))
+  altered := "ALTER TABLE #{dialect.identifier(table)}"
+  return "#{altered} DROP FOREIGN KEY #{name}, DROP INDEX #{name}" if dialect.engine == MYSQL
+  "#{altered} DROP CONSTRAINT #{name}"
+
+## The statement that adds the foreign key of a column of the table, of MySQL and PostgreSQL.
+export key_added := (dialect: Dialect, table: String, column: Column): String ->
+  added := ["ADD #{part}" for part in foreign_key(dialect, table, column)]
+  "ALTER TABLE #{dialect.identifier(table)} #{added.join(', ')}"
+
+## The statements that declare a column of the table anew, of MySQL and PostgreSQL: its type, of
+## its length, and whether it is optional.
+export column_changed := (dialect: Dialect, table: String, column: Column): String[] ->
+  altered := "ALTER TABLE #{dialect.identifier(table)}"
+  if dialect.engine == MYSQL
+    return ["#{altered} MODIFY COLUMN #{column_definition(dialect, column)}"]
+  changed := "#{altered} ALTER COLUMN #{dialect.identifier(column.name)}"
+  null := column.optional then 'DROP NOT NULL' else 'SET NOT NULL'
+  ["#{changed} TYPE #{dialect.type_of(column.type, column.length)}", "#{changed} #{null}"]

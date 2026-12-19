@@ -1,54 +1,85 @@
-# The statements that create the tables of a schema.
+# The statements that create the tables of a schema, and the parts of them that a migration writes.
 import Dialect from './dialect'
-import Column, Index, index_name as name_of, Table from './model'
+import Column, foreign_key_name, Index, index_name as name_of, indexes_of, Table from './model'
 
 ## CREATE TABLE and CREATE INDEX of each table, a table after those that it refers to, which the
-## database checks there: of tables that refer to each other, the database refuses the first.
+## database checks there: of tables that refer to each other, the database refuses the first. A
+## table or an index that exists is left.
 export create_statements := (dialect: Dialect, tables: Table[]): String[] ->
-  [statement for table in ordered(tables) for statement in statements_of(dialect, table)]
+  [
+    for table in ordered(tables)
+      for statement in table_statements(dialect, table, if_new: true)
+        statement
+  ]
 
-statements_of := (dialect: Dialect, table: Table) ->
-  name := dialect.identifier(table.name)
-  columns := [
-    for column in table.columns
-      definition(dialect, column)
-  ]
-  keys := [
-    for column in table.columns when column.references != nil
-      key := dialect.identifier(column.name)
-      "FOREIGN KEY (#{key}) REFERENCES #{dialect.identifier(column.references)}(id)"
-  ]
-  inline := [
-    for index in table.indexes when dialect.inline_indexes
-      "#{kind_of(index)} #{index_name(dialect, table, index)} (#{index_columns(dialect, index)})"
-  ]
-  parts := ["id #{dialect.id_column}", columns..., keys..., inline...]
-  create := "CREATE TABLE IF NOT EXISTS #{name} (#{parts.join(', ')})"
+## CREATE TABLE of the table, and CREATE INDEX of its indexes where the database writes them apart.
+export table_statements := (dialect: Dialect, table: Table, { if_new = false }): String[] ->
+  create := create_table(dialect, table, table.name, { if_new })
   return [create] if dialect.inline_indexes
   indexes := [
-    for index in table.indexes
-      indexed := "#{index_name(dialect, table, index)} ON #{name}"
-      "CREATE #{kind_of(index)} IF NOT EXISTS #{indexed} (#{index_columns(dialect, index)})"
+    for index in indexes_of(table)
+      create_index(dialect, table.name, index, { if_new })
   ]
   [create, indexes...]
 
-kind_of := (index: Index) -> index.unique then 'UNIQUE INDEX' else 'INDEX'
+## CREATE TABLE of the table by the name, with its indexes where the database writes them in it.
+export create_table := (dialect: Dialect, table: Table, name: String, { if_new = false }): String ->
+  columns := [
+    for column in table.columns
+      column_definition(dialect, column)
+  ]
+  keys := [
+    for column in table.columns when column.references != nil
+      for part in foreign_key(dialect, table.name, column)
+        part
+  ]
+  inline := [
+    for index in indexes_of(table) when dialect.inline_indexes
+      named := index_name(dialect, table.name, index)
+      "#{kind_of(index)} #{named} (#{index_columns(dialect, index)})"
+  ]
+  parts := ["id #{dialect.id_column}", columns..., keys..., inline...]
+  created := if_new then 'IF NOT EXISTS ' else ''
+  "CREATE TABLE #{created}#{dialect.identifier(name)} (#{parts.join(', ')})"
 
-index_name := (dialect: Dialect, table: Table, index: Index) ->
-  dialect.identifier(name_of(table.name, index.columns, index.unique))
+## CREATE INDEX of an index of the table.
+export create_index := (
+  dialect: Dialect
+  table: String
+  index: Index
+  { if_new = false }
+): String ->
+  created := if_new then 'IF NOT EXISTS ' else ''
+  indexed := "#{index_name(dialect, table, index)} ON #{dialect.identifier(table)}"
+  "CREATE #{kind_of(index)} #{created}#{indexed} (#{index_columns(dialect, index)})"
+
+## The name of an index of the table, quoted.
+export index_name := (dialect: Dialect, table: String, index: Index): String ->
+  dialect.identifier(name_of(table, index.columns, index.unique))
+
+## A column as CREATE TABLE and ALTER TABLE declare it, apart from its index and its foreign key.
+export column_definition := (dialect: Dialect, column: Column): String ->
+  definition := "#{dialect.identifier(column.name)} #{dialect.type_of(column.type, column.length)}"
+  column.optional then definition else "#{definition} NOT NULL"
+
+## The foreign key of a column of the table, as CREATE TABLE and ALTER TABLE ADD declare it, named
+## so that a migration drops it by its name: of MySQL, with an index of the name, which MySQL
+## would make of its own where no other index begins with the column, and a migration renames.
+export foreign_key := (dialect: Dialect, table: String, column: Column): String[] ->
+  name := dialect.identifier(foreign_key_name(table, column.name))
+  key := dialect.identifier(column.name)
+  referred := dialect.identifier(column.references!)
+  constraint := "CONSTRAINT #{name} FOREIGN KEY (#{key}) REFERENCES #{referred}(id)"
+  dialect.inline_indexes then ["INDEX #{name} (#{key})", constraint] else [constraint]
+
+kind_of := (index: Index) -> index.unique then 'UNIQUE INDEX' else 'INDEX'
 
 index_columns := (dialect: Dialect, index: Index) ->
   [dialect.identifier(column) for column in index.columns].join(', ')
 
-definition := (dialect: Dialect, column: Column) ->
-  parts := [dialect.identifier(column.name), dialect.type_of(column.type, column.length)]
-  parts.push 'NOT NULL' unless column.optional
-  parts.push 'UNIQUE' if column.unique
-  parts.join(' ')
-
-# The tables, each after the others that it refers to, in their order otherwise; of tables that
-# refer to each other, the first left.
-ordered := (tables: Table[]) ->
+## The tables, each after the others that it refers to, in their order otherwise; of tables that
+## refer to each other, the first left.
+export ordered := (tables: Table[]): Table[] ->
   done: String[]
   result: Table[]
   var left = tables

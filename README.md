@@ -119,6 +119,44 @@ A database keeps a time as the date and the time of day at the offset of the con
 - The session's time zone is set when the connection is made, so that a statement that resets the session, as PostgreSQL's `DISCARD ALL`, leaves times of no offset read at another.
 - A time zone is an offset of MySQL's, `-13:59` to `+14:00`, not a name, as std:time knows of no other than local time.
 
+## Migrations
+
+`lerta run <orm>/tools/migration.lerta -- schema.orm migrations add_tags` drafts the steps that alter the tables of the schema as it was at the last migration, which `migrations/schema.orm` keeps a copy of, to the schema as it is: it writes them to `migrations/0002_add_tags.lerta`, numbered after the others, lists it in `migrations/index.lerta`, and copies the schema; of a schema that has not changed, it writes nothing.
+
+```lerta
+# A migration drafted of how the schema changed: check it, and write what it could not tell.
+import Column, Migration from 'orm'
+
+export up := (m: Migration): Promise ->
+  await m.create_table('tags', [Column({ name: 'label', type: 'String', unique: true })])
+  await m.add_column('people', Column({ name: 'age', type: 'Int' }), value: TODO)
+```
+
+- A draft tells no rename: a table or a column renamed is dropped and added, with a comment, as `m.rename_column('people', 'name', 'full_name')` keeps its rows.
+- A column that is not optional, added to a table, takes `value:`, which the rows that the table has get: the draft leaves `TODO` there, which no program compiles.
+- A column that comes to be not optional is refused by the database of rows of NULL: the draft writes a comment before it, as the rows are filled by `m.execute`.
+- A column that comes to refer to another table is dropped and added, as `change_column` changes its type, its length, whether it is optional and whether it is unique only.
+- `change_column` converts the values as the database casts them: PostgreSQL refuses a cast that it does not make by itself, as of text to an integer, which `m.execute` writes with `USING`.
+- A step writes SQL of its own by `m.execute(sql, values)` and `m.query(sql, values)`.
+
+A program of the project applies the steps:
+
+```lerta
+import MIGRATIONS from './migrations/index'
+import run_migrations from 'orm'
+import connection_of, SQLite from 'orm/sqlite'
+
+await run_migrations(-> await connection_of(SQLite.open('app.db')), MIGRATIONS)
+```
+
+- It applies the steps that the table `orm_migrations` does not record, in their order, and records each; with `--status`, it prints whether each step is applied or pending. `migrate(connection, MIGRATIONS)` applies them of a connection.
+- A step that is recorded but not listed, or listed after one that is not recorded, is a `MigrationError`.
+- A step applied before runs again without its statements, so that the migration knows the tables, of which SQLite alters a column by a new table of all of them: `m.execute` runs nothing there and `m.query` gives no rows, and a step should alter the tables alike of whatever they give.
+- SQLite and PostgreSQL apply a step in a transaction. MySQL commits each statement, so that a step that fails leaves its statements before it applied, and those after it to apply by hand, or by a step of their own.
+- SQLite checks the foreign keys once a step is applied, before it commits, with them turned off as it runs.
+- Steps apply from one program at a time.
+- A unique column's index is named `<table>__<column>__unique`, and a foreign key `<table>__<column>__fkey`, as a migration drops them by name; `create_tables()` names them so too. A database's tables are made by its migrations or by `create_tables()`, not both: migrations know only the tables that their steps made.
+
 ## Tests
 
 `compose.yaml` runs MySQL and PostgreSQL, which the tests run against beside SQLite where their ports are given:

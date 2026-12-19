@@ -6,9 +6,9 @@ import argv from 'std:process'
 import parse_args from 'std:args'
 
 struct Args
-  package := 'orm'
   source: String
   output: String
+  package := 'orm'
 
 SPEC :=
   package: { help: 'the alias by which the module imports orm' }

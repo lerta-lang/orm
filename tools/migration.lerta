@@ -1,0 +1,48 @@
+# Drafts the migration of how a schema changed since the last one, as the copy of the schema among
+# the migrations keeps it, and lists it among them:
+# `lerta run tools/migration.lerta -- schema.orm migrations add_tags`.
+import draft, index_module, tables_of from '../src/migration/draft'
+import Table from '../src/model'
+import copy_file, is_dir, is_file, list_dir, make_dir, read_text, write_file from 'std:io'
+import argv from 'std:process'
+import parse_args from 'std:args'
+
+struct Args
+  source: String
+  directory: String
+  name: String
+  package := 'orm'
+
+SPEC :=
+  package: { help: 'the alias by which the modules import orm' }
+  source: { positional: true, value: 'schema' }
+  directory: { positional: true, value: 'migrations' }
+  name: { positional: true, value: 'name' }
+
+args := parse_args<Args>(argv, SPEC)
+throw ValueError("a name of a migration is of a-z, 0-9 and _, not #{args.name}") unless
+  /^[a-z0-9_]+$/.test(args.name)
+text := (path: String) -> await read_text(path) else throw ValueError("#{path} is not UTF-8")
+snapshot := "#{args.directory}/schema.orm"
+old: Table[] = is_file(snapshot) then tables_of(await text(snapshot)) else []
+make_dir args.directory unless is_dir(args.directory)
+drafted := draft(old, tables_of(await text(args.source)), args.package)
+if drafted != nil
+  numbered := /^\d{4}_\w+\.lerta$/
+  ids := [
+    for name in list_dir(args.directory).sorted() when numbered.test(name)
+      name.without_suffix('.lerta')!
+  ]
+  numbers := [
+    for id in ids
+      (number, _) := id.split_once('_')!
+      number.parse_int()!
+  ]
+  last := numbers.last() else 0
+  id := "#{(last + 1).to_string().pad_start(4, '0')}_#{args.name}"
+  await write_file("#{args.directory}/#{id}.lerta", drafted)
+  await write_file("#{args.directory}/index.lerta", index_module([ids..., id], args.package))
+  await copy_file(args.source, snapshot)
+  print "drafted #{args.directory}/#{id}.lerta"
+else
+  print 'the schema has not changed since the last migration'

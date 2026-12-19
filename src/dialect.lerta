@@ -3,8 +3,17 @@ import Fragment, spliced from './fragment'
 # What SQL a database reads apart from the others, by which the queries and the tables are written
 # for it.
 
+## The databases whose SQL a Dialect is.
+export enum Engine
+  SQLITE
+  MYSQL
+  POSTGRES
+
 ## The SQL of a database.
 export struct Dialect
+  # The database, by which a migration alters its tables.
+  engine: Engine
+
   # The character that quotes a name.
   quote: String
 
@@ -65,6 +74,7 @@ export struct Dialect
     text + @binary_text
 
 export SQLITE: Dialect =
+  engine: Engine.SQLITE
   quote: '"'
   numbered: false
   true_sql: '1'
@@ -119,6 +129,7 @@ MYSQL_TYPES := Map(
 MYSQL_BINARY := ' COLLATE utf8mb4_0900_bin'
 
 export MYSQL: Dialect =
+  engine: Engine.MYSQL
   quote: '`'
   numbered: false
   true_sql: '1'
@@ -154,6 +165,7 @@ POSTGRES_TYPES := Map(
 POSTGRES_BINARY := ' COLLATE "C"'
 
 export POSTGRES: Dialect =
+  engine: Engine.POSTGRES
   quote: '"'
   numbered: true
   true_sql: 'TRUE'

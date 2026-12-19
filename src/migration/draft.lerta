@@ -1,0 +1,166 @@
+# The draft of a migration, of how a schema's tables changed: the steps that alter the old ones to
+# the new, which the user checks, as a rename reads as a drop and an add.
+import ordered from '../ddl'
+import resolve from '../generator/resolve'
+import parse_schema from '../generator/source'
+import Column, Index, Table from '../model'
+
+## The tables of a schema's source, as the migrations declare them.
+export tables_of := (source: String): Table[] ->
+  [
+    for table in resolve(parse_schema(source))
+      columns := [
+        for column in table.columns
+          Column({
+            name: column.name
+            type: column.type
+            length: column.length
+            references: column.references
+            optional: column.optional
+            unique: column.unique
+          })
+      ]
+      indexes := [
+        for (columns, unique) in table.indexes
+          Index({ columns, unique })
+      ]
+      Table({ name: table.name, columns, belongs_to: [], has_many: [], indexes })
+  ]
+
+## The module of the migration that alters the old tables to the new, which imports this package
+## as `package`; nil if they are the same.
+export draft := (old: Table[], new: Table[], package: String): String? ->
+  old_names := [table.name for table in old]
+  new_names := [table.name for table in new]
+  created := [table for table in ordered(new) when table.name not in old_names]
+  dropped := [table for table in ordered(old).reversed() when table.name not in new_names]
+  steps: String[]
+  steps.push created_text(table) for table in created
+  for table in new
+    before := old.find((named) -> named.name == table.name) else continue
+    steps.append altered(before, table)
+  if not dropped.is_empty() and not created.is_empty()
+    steps.push "# A rename? Write m.rename_table('old', 'new') in place of a drop and its create."
+  for table in dropped
+    steps.push step('drop_table', [table.name.to_literal()])
+  return nil if steps.is_empty()
+  body := steps.join("\n").split("\n").map((line) -> "  #{line}").to_array().join("\n")
+  text := steps.join("\n")
+  names := [
+    for (name, used) in [('Column', 'Column(' in text), ('Index', 'Index(' in text)] when used
+      name
+  ]
+  imported := [names..., 'Migration'].join(', ')
+  """
+    # A migration drafted of how the schema changed: check it, and write what it could not tell.
+    import #{imported} from '#{package}'
+
+    export up := (m: Migration): Promise ->
+    #{body}
+    """
+
+# The steps that alter a table to its new columns and indexes: its indexes dropped first, as a
+# column dropped drops those of it, and created last, of the columns added.
+altered := (old: Table, new: Table) ->
+  table := old.name.to_literal()
+  same := (before: Column, after: Column) -> before.references == after.references
+  kept := (column: Column, others: Column[]) ->
+    others.any((other) -> other.name == column.name and same(other, column))
+  dropped := [
+    for column in old.columns when not kept(column, new.columns)
+      column
+  ]
+  added := [
+    for column in new.columns when not kept(column, old.columns)
+      column
+  ]
+  changed_from := (column: Column) ->
+    before := old.columns.find((other) -> other.name == column.name) else return false
+    same(before, column) and before != column
+  changed := [column for column in new.columns when changed_from(column)]
+
+  # drop_column drops the indexes of the column, which are created again if the table keeps them.
+  dropped_names := [column.name for column in dropped]
+  lost := (index: Index) -> index.columns.any((column) -> column in dropped_names)
+  steps: String[]
+  for index in old.indexes
+    if index not in new.indexes and not lost(index)
+      steps.push step('drop_index', [table, index_text(index)])
+  if not dropped.is_empty() and not added.is_empty()
+    rename := "m.rename_column(#{table}, 'old', 'new')"
+    steps.push "# A rename? Write #{rename} in place of a drop and its add."
+  for column in dropped
+    steps.push step('drop_column', [table, column.name.to_literal()])
+  for column in added
+    arguments := [table, column_text(column)]
+    arguments.push 'value: TODO' unless column.optional
+    steps.push step('add_column', arguments)
+  for column in changed
+    was_optional := old.columns.any((before) -> before.name == column.name and before.optional)
+    if was_optional and not column.optional
+      filled := "UPDATE #{old.name} SET #{column.name} = <value> WHERE #{column.name} IS NULL"
+      steps.push "# Rows of NULL? Fill them first, as by m.execute('#{filled}')."
+    steps.push step('change_column', [table, column_text(column)])
+  for index in new.indexes
+    if index not in old.indexes or lost(index)
+      steps.push step('create_index', [table, index_text(index)])
+  steps
+
+created_text := (table: Table) ->
+  columns := listed('', [column_text(column) for column in table.columns])
+  indexes := [index_text(index) for index in table.indexes]
+  arguments := [table.name.to_literal(), columns]
+  unless indexes.is_empty()
+    arguments.push listed('indexes: ', indexes)
+  step('create_table', arguments)
+
+# The step that calls the method of Migration, on one line if it fits, as fmt writes it, otherwise
+# with an argument on each line.
+step := (method: String, arguments: String[]) ->
+  line := "await m.#{method}(#{arguments.join(', ')})"
+  return line if fits(line, 2)
+  lines := [
+    for argument in arguments
+      for part in argument.split("\n")
+        "  #{part}"
+  ]
+  ["await m.#{method}(", lines..., ')'].join("\n")
+
+# An argument that lists the items, after its label: on one line if it fits as a line of its own.
+listed := (label: String, items: String[]) ->
+  line := "#{label}[#{items.join(', ')}]"
+  return line if fits(line, 4)
+  lines := ["#{label}["] + ["  #{item}" for item in items] + [']']
+  lines.join("\n")
+
+# Whether the text is a line that fits in those of fmt, at the indentation.
+fits := (text: String, indentation: Int) -> "\n" not in text and indentation + text.count() <= 100
+
+# The column as Column writes it, without the fields that are of their defaults.
+column_text := (column: Column) ->
+  fields := ["name: #{column.name.to_literal()}", "type: #{column.type.to_literal()}"]
+  fields.push "length: #{column.length}" if column.length != nil
+  fields.push "references: #{column.references.to_literal()}" if column.references != nil
+  fields.push 'optional: true' if column.optional
+  fields.push 'unique: true' if column.unique
+  "Column({ #{fields.join(', ')} })"
+
+index_text := (index: Index) ->
+  columns := [column.to_literal() for column in index.columns].join(', ')
+  "Index({ columns: [#{columns}], unique: #{index.unique} })"
+
+## The module that lists the migrations by their ids, the names of their modules, in their order,
+## as a program imports each module by its name.
+export index_module := (ids: String[], package: String): String ->
+  numbers := 1..=ids.count()
+  imports := ["import up as up_#{number} from './#{id}'" for (number, id) in numbers.zip(ids)]
+  steps := ["  { id: #{id.to_literal()}, up: up_#{number} }" for (number, id) in numbers.zip(ids)]
+  lines := [
+    '# The migrations in their order, as orm lists them: do not edit.'
+    "import MigrationStep from '#{package}'"
+    imports...
+    ''
+    'export MIGRATIONS: MigrationStep[] ='
+    steps...
+  ]
+  "#{lines.join("\n")}\n"

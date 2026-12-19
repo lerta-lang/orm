@@ -16,10 +16,10 @@ export struct Query
   connection: Connection
   tables: Map<String, Table>
   table: Table
-  conditions: Fragment[] = []
-  orders: Fragment[] = []
   limit: Int?
   offset: Int?
+  conditions: Fragment[] = []
+  orders: Fragment[] = []
 
   ## The rows of the formula's condition too.
   where := <F>(condition: Formula<F, Value>): Query ->

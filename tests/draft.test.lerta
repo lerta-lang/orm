@@ -1,0 +1,122 @@
+import draft, index_module, tables_of from '../src/migration/draft'
+import describe, test from 'std:test'
+
+BEFORE := '''
+  table people: Person
+    name: String
+    nick: String?
+    unique (name)
+
+  table articles: Article
+    title: String
+  '''
+
+AFTER := '''
+  table people: Person
+    name: String(100)
+    age: Int
+    bio: String?
+    index (age)
+
+  table tags: Tag
+    name: String unique
+    owner: Person?
+    index (owner, name)
+  '''
+
+describe 'draft', ->
+  test 'creates the tables of a schema that is new', ->
+    expected := """
+      # A migration drafted of how the schema changed: check it, and write what it could not tell.
+      import Column, Index, Migration from 'orm'
+
+      export up := (m: Migration): Promise ->
+        await m.create_table(
+          'people'
+          [
+            Column({ name: 'name', type: 'String' })
+            Column({ name: 'nick', type: 'String', optional: true })
+          ]
+          indexes: [Index({ columns: ['name'], unique: true })]
+        )
+        await m.create_table('articles', [Column({ name: 'title', type: 'String' })])
+      """
+    assert draft([], tables_of(BEFORE), 'orm') == expected
+
+  test 'alters the tables that changed, with what it cannot tell left to write', ->
+    expected := """
+      # A migration drafted of how the schema changed: check it, and write what it could not tell.
+      import Column, Index, Migration from 'orm'
+
+      export up := (m: Migration): Promise ->
+        await m.create_table(
+          'tags'
+          [
+            Column({ name: 'name', type: 'String', unique: true })
+            Column({ name: 'owner_id', type: 'Int', references: 'people', optional: true })
+          ]
+          indexes: [Index({ columns: ['owner_id', 'name'], unique: false })]
+        )
+        await m.drop_index('people', Index({ columns: ['name'], unique: true }))
+        # A rename? Write m.rename_column('people', 'old', 'new') in place of a drop and its add.
+        await m.drop_column('people', 'nick')
+        await m.add_column('people', Column({ name: 'age', type: 'Int' }), value: TODO)
+        await m.add_column('people', Column({ name: 'bio', type: 'String', optional: true }))
+        await m.change_column('people', Column({ name: 'name', type: 'String', length: 100 }))
+        await m.create_index('people', Index({ columns: ['age'], unique: false }))
+        # A rename? Write m.rename_table('old', 'new') in place of a drop and its create.
+        await m.drop_table('articles')
+      """
+    assert draft(tables_of(BEFORE), tables_of(AFTER), 'orm') == expected
+
+  test 'creates again the indexes of a column that refers to another table', ->
+    before := tables_of('''
+      table teams: Team
+        name: String
+
+      table tags: Tag
+        owner: Team?
+        index (owner)
+      ''')
+    after := tables_of('''
+      table teams: Team
+        name: String
+
+      table tags: Tag
+        owner: Tag?
+        index (owner)
+      ''')
+    steps := draft(before, after, 'orm')!
+    assert "await m.drop_column('tags', 'owner_id')" in steps
+    index := "Index({ columns: ['owner_id'], unique: false })"
+    assert steps.contains("await m.create_index('tags', #{index})")
+    assert 'drop_index' not in steps
+
+  test 'tells to fill the rows of a column that comes to be not optional', ->
+    before := tables_of('''
+      table people: Person
+        nick: String?
+      ''')
+    after := tables_of('''
+      table people: Person
+        nick: String
+      ''')
+    steps := draft(before, after, 'orm')!
+    assert '# Rows of NULL? Fill them first' in steps
+    assert "await m.change_column('people', Column({ name: 'nick', type: 'String' }))" in steps
+
+  test 'drafts nothing of a schema that did not change', ->
+    assert draft(tables_of(BEFORE), tables_of(BEFORE), 'orm') == nil
+
+  test 'lists the migrations in their order', ->
+    expected := """
+      # The migrations in their order, as orm lists them: do not edit.
+      import MigrationStep from 'db'
+      import up as up_1 from './0001_create'
+      import up as up_2 from './0002_add_tags'
+
+      export MIGRATIONS: MigrationStep[] =
+        { id: '0001_create', up: up_1 }
+        { id: '0002_add_tags', up: up_2 }
+      """
+    assert index_module(['0001_create', '0002_add_tags'], 'db') == expected

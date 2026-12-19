@@ -10,10 +10,10 @@
 export struct Field
   name: String
   type: String
-  length: Int?
   optional: Bool
   unique: Bool
   line: Int
+  length: Int?
 
 ## Columns that an index takes together, by the names of their fields.
 export struct IndexSource

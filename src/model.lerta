@@ -6,9 +6,9 @@ export struct Column
   name: String
   type: String
   length: Int?
-  optional: Bool
-  unique: Bool
   references: String?
+  optional := false
+  unique := false
 
 ## A relation of a table: `belongs_to`, by the table's own column, or `has_many`, by the column of
 ## the other table, both named by `column`.
@@ -33,6 +33,17 @@ export struct Table
 ## so that an index of other columns is of another name.
 export index_name := (table: String, columns: String[], unique: Bool): String ->
   [table, columns..., unique then 'unique' else 'index'].join('__')
+
+## The indexes of the table, of its unique columns too, which are indexes of their own.
+export indexes_of := (table: Table): Index[] ->
+  unique := [
+    for column in table.columns when column.unique
+      Index({ columns: [column.name], unique: true })
+  ]
+  [unique..., table.indexes...]
+
+## The name of the foreign key of a column of the table, which a migration drops by it.
+export foreign_key_name := (table: String, column: String): String -> "#{table}__#{column}__fkey"
 
 ## The longest name of an index, in bytes, as PostgreSQL cuts a longer one, and MySQL refuses it.
 export INDEX_NAME_LIMIT := 63
