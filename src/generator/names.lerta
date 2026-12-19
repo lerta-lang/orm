@@ -1,0 +1,110 @@
+# The names that the code of a schema gives its types and values, and the check that none of them
+# names two things.
+import RelationSpec, TableSpec from './resolve'
+import fail from './source'
+
+# What the module may import from the package, a part of the names it takes.
+export IMPORTS :=
+  'bool_of'
+  'by_id'
+  'columns_of'
+  'Connection'
+  'create_statements'
+  'grouped'
+  'ids_of'
+  'lookup'
+  'Query'
+  'required'
+  'Table'
+  'Value'
+
+# What the module names apart from the tables: the names it imports, its own, the builtins that
+# it reads, and the members of Schema beside the tables, as emit writes them.
+TAKEN := [
+  IMPORTS...
+  'Row'
+  'Formula'
+  'Many'
+  'Unloaded'
+  'TABLES'
+  'Schema'
+  'connection'
+  'create_tables'
+  'Bool'
+  'Float'
+  'Int'
+  'Map'
+  'Partial'
+  'String'
+]
+
+# Refuses a table whose code gives a name that the module or another table's code gives.
+export claim_names := (names: Names[]): void ->
+  claimed := Set(TAKEN)
+  for name in names
+    given :=
+      name.row
+      name.ref
+      name.new
+      name.query_class
+      name.constant
+      name.row_function
+      name.query_function
+      name.table.name
+    for each in given
+      if each in claimed
+        fail name.table.line, "the code of #{name.table.name} would name #{each}, which is taken"
+      claimed.add each
+
+  # The type parameters of a row are its own, which a row of another table may share, but not
+  # those of the rows it loads, which its query's `with_<relation>` takes beside its own.
+  by_name := Map([(name.table.name, name) for name in names])
+  for name in names
+    related := [by_name[relation.table]! for relation in name.relations]
+    nested := ["Nested#{param}" for other in related for param in other.params]
+    for param at place in name.params
+      taken := param in claimed or param in name.params[..place] or param in nested
+      if taken
+        fail name.table.line, "the code of #{name.table.name} would name #{param}, which is taken"
+    for param in nested
+      if param in claimed
+        fail name.table.line, "the code of #{name.table.name} would name #{param}, which is taken"
+
+# The names that the code of a table gives its types and values.
+export class Names
+  args
+    table: TableSpec
+  row := @table.row
+  ref := "#{@row}Ref"
+  new := "New#{@row}"
+  query_class := "#{pascal(@table.name)}Query"
+  constant := "#{@table.name.to_upper()}_TABLE"
+  row_function := "#{snake(@row)}_of"
+  query_function := "#{@table.name}_query"
+
+  # The relations of the rows, each loaded as a type parameter of the rows tells.
+  relations := [@table.belongs_to..., @table.has_many...]
+  params := [param_of(relation) for relation in @relations]
+
+  # The type arguments of the rows and the query: the parameters, their defaults or none loaded.
+  declared := type_arguments([param + ' = Unloaded' for param in @params])
+  used := type_arguments(@params)
+  unloaded := type_arguments(['Unloaded' for _ in @params])
+
+export param_of := (relation: RelationSpec): String -> "#{pascal(relation.name)}Loaded"
+
+export type_arguments := (names: String[]): String ->
+  names.is_empty() then '' else "<#{names.join(', ')}>"
+
+pascal := (name: String) -> [capitalized(word) for word in name.split('_')].join()
+
+capitalized := (word: String) ->
+  first := word.iter().to_array()[0]
+  "#{first.to_upper()}#{word.skip(1)}"
+
+snake := (name: String) ->
+  var text = ''
+  for char at index in name.iter()
+    text += '_' if index > 0 and char.is_upper()
+    text += char.to_lower()
+  text

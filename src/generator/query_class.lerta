@@ -1,0 +1,111 @@
+# The query class of a table, with a `with_<relation>` for each of its relations.
+import RelationSpec from './resolve'
+import Names, param_of, type_arguments from './names'
+
+export query_class := (names: Names, by_name: Map<String, Names>): String ->
+  { table, row, ref } := names
+  query := names.query_class + names.used
+  loaded := row + names.used
+  columns := [column.name for column in table.columns]
+  inserted := ["('#{name}', row.#{name})" for name in columns].join(', ')
+  copied := ["#{name}: row.#{name}" for name in columns]
+  empty := ["#{relation.name}: {}" for relation in names.relations]
+  made := ['id', copied..., empty...].join(', ')
+  belongs := [
+    for relation in table.belongs_to
+      loader(names, by_name[relation.table]!, relation, true)
+  ]
+  many := [
+    for relation in table.has_many
+      loader(names, by_name[relation.table]!, relation, false)
+  ]
+  loaders := indented([belongs..., many...].join())
+  """
+    export class #{names.query_class}#{names.declared}
+      args
+        query: Query
+        load: (#{row}[]) -> #{loaded}[]
+
+      where := (condition: Formula<(#{ref}) -> Bool, Value>): #{query} ->
+        @derived(@query.where(condition))
+      order_by := <V>(key: Formula<(#{ref}) -> V, Value>): #{query} ->
+        @derived(@query.order_by(key, false))
+      order_by_desc := <V>(key: Formula<(#{ref}) -> V, Value>): #{query} ->
+        @derived(@query.order_by(key, true))
+      limit := (count: Int): #{query} -> @derived(@query.limit_to(count))
+      offset := (count: Int): #{query} -> @derived(@query.skip(count))
+      where_in := (column: String, ids: Int[]): #{query} ->
+        @derived(@query.where_in(column, ids))
+
+      all := (): #{loaded}[] -> @load([#{names.row_function}(row) for row in @query.rows()])
+      first := (): #{loaded}? ->
+        rows := @derived(@query.narrowed(1)).all()
+        rows.is_empty() then nil else rows[0]
+      count := (): Int -> @query.count()
+      delete := (): Int -> @query.delete()
+      update := (changes: Partial<#{names.new}>): Int -> @query.update(columns_of(changes))
+      insert := (row: #{names.new}): #{row} ->
+        id := @query.insert([#{inserted}])
+        #{row}({ #{made} })
+
+      private derived := (query: Query) -> #{query}({ query, load: @load })
+    """ + loaders
+
+# `with_<relation>`, the query of the rows with those of the relation, which a query of the other
+# table loads, given or of all its rows, with any of its own relations.
+loader := (names: Names, other: Names, relation: RelationSpec, belongs: Bool) ->
+  { table, row } := names
+  key := relation.column
+
+  # The type parameters of the other rows, apart from these rows' own, as a table may relate to
+  # itself.
+  nested := ["Nested#{param}" for param in other.params]
+  nested_declared := type_arguments([param + ' = Unloaded' for param in nested])
+  inner := other.row + type_arguments(nested)
+  value_type :=
+    if belongs
+      inner + (relation.optional then '?' else '')
+    else
+      "#{inner}[]"
+  arguments := type_arguments(
+    [
+      for each in names.relations
+        each.name == relation.name then value_type else param_of(each)
+    ]
+  )
+  query := names.query_class + arguments
+  other_query := other.query_class + type_arguments(nested)
+  copied := ["#{column.name}: row.#{column.name}" for column in table.columns]
+  related := ["#{each.name}: #{value_of(each, relation, belongs)}" for each in names.relations]
+  fields := ['id: row.id', copied..., related...].join(', ')
+  found :=
+    if belongs
+      "by_id(related.where_in('id', ids_of(owners, (row) -> row.#{key})).all(), (row) -> row.id)"
+    else
+      "grouped(related.where_in('#{key}', [row.id for row in owners]).all(), (row) -> row.#{key})"
+  """
+
+    with_#{relation.name} := #{nested_declared}(
+      related: #{other_query} = #{other.query_function}(@query)
+    ): #{query} ->
+      load := (rows: #{row}[]) ->
+        owners := @load(rows)
+        found := #{found}
+        [#{row}#{arguments}({ #{fields} }) for row in owners]
+      #{query}({ query: @query, load })
+    """
+
+# The value of a relation of a row in `with_<relation>`: the rows found, or those it has.
+value_of := (each: RelationSpec, relation: RelationSpec, belongs: Bool) ->
+  return "row.#{each.name}" if each.name != relation.name
+  return 'found[row.id] else []' unless belongs
+  key := "row.#{relation.column}"
+  relation.optional then "lookup(found, #{key})" else "required(found, #{key}, '#{relation.name}')"
+
+# The text with each line that has any one level deeper, as a member of a class.
+indented := (text: String) ->
+  lines := [
+    for line in text.split("\n")
+      line.is_empty() then line else "  #{line}"
+  ]
+  lines.join("\n")
