@@ -1,0 +1,10 @@
+table people: Person
+  name: String
+  score: Float
+  manager: Person?
+
+table articles: Article
+  title: String(200)
+  author: Person
+  editor: Person?
+  unique (author, title)

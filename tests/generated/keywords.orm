@@ -1,0 +1,7 @@
+# Names that are keywords of SQL.
+table orders: Order
+  group: Int
+  select: String?
+  parent: Order?
+  index (group)
+  unique (group, select)

@@ -1,0 +1,96 @@
+# The schema as its source writes it: tables of fields, of which some are relations.
+#
+#   table people: Person
+#     name: String(100)
+#     email: String? unique
+#     team: Team?
+#     index (team, name)
+
+## A field of a table: a column of a scalar type, or a relation to the table of the row type named.
+export struct Field
+  name: String
+  type: String
+  length: Int?
+  optional: Bool
+  unique: Bool
+  line: Int
+
+## Columns that an index takes together, by the names of their fields.
+export struct IndexSource
+  fields: String[]
+  unique: Bool
+  line: Int
+
+export struct TableSource
+  name: String
+  row: String
+  line: Int
+  fields: Field[]
+  indexes: IndexSource[]
+
+## What is wrong with a schema's source, at its line.
+export struct SchemaError: Error
+  message: String
+
+SCALARS := ['Int', 'Float', 'Bool', 'String']
+
+# Lerta's keywords, which no name of the generated code can be.
+KEYWORDS := Set(
+  [
+    'true', 'false', 'nil', 'and', 'or', 'not', 'var', 'if', 'else', 'while', 'unless', 'until',
+    'for', 'break', 'continue', 'return', 'case', 'then', 'class', 'struct', 'throw', 'import',
+    'export', 'extern', 'intrinsic', 'extend', 'enum', 'interface', 'try', 'catch', 'finally',
+    'yield', 'await'
+  ]
+)
+
+# A name of a table or a field: words of lowercase letters and digits, joined by `_`.
+TABLE := /^table ([a-z][a-z0-9]*(?:_[a-z0-9]+)*): ([A-Z][A-Za-z0-9]*)$/
+FIELD := /^  ([a-z][a-z0-9]*(?:_[a-z0-9]+)*): ([A-Z][A-Za-z0-9]*)(?:\((\d+)\))?(\?)?( unique)?$/
+INDEX := /^  (index|unique) \(([a-z0-9_]+(?:, [a-z0-9_]+)*)\)$/
+
+## The tables of the source, in their order.
+export parse_schema := (source: String): TableSource[] ->
+  tables: TableSource[]
+  for text at index in source.lines()
+    line := index + 1
+    trimmed := text.replace(/#.*$/, '').trim_end()
+    continue if trimmed.trim().is_empty()
+    if header := TABLE.find(trimmed)
+      found := header.groups()
+      refuse_keyword found[1]!, line
+      if found[1]!.starts_with('sqlite_')
+        fail line, "#{found[1]!} is a name that SQLite keeps for itself"
+      tables.push { name: found[1]!, row: found[2]!, line, fields: [], indexes: [] }
+      continue
+    table := tables.last() else fail(line, 'a field outside a table')
+    if field := FIELD.find(trimmed)
+      table.fields.push field_of(field.groups(), line)
+    else if index_match := INDEX.find(trimmed)
+      found := index_match.groups()
+      fields := found[2]!.split(', ')
+      for name at place in fields
+        fail line, "#{name} is in the index twice" if name in fields[..place]
+      table.indexes.push { fields, unique: found[1] == 'unique', line }
+    else
+      fail line, "neither a table, a field nor an index: #{trimmed.trim()}"
+  fail 1, 'no tables' if tables.is_empty()
+  for table in tables
+    fail table.line, "#{table.name} has no fields" if table.fields.is_empty()
+  tables
+
+field_of := (found: String?[], line: Int): Field ->
+  type := found[2]!
+  refuse_keyword found[1]!, line
+  length := found[3]?.parse_int()
+  if found[3] != nil and length else 0 < 1
+    fail line, "a length of a String is a count of 1 or more, not #{found[3]!}"
+  fail line, "only a String has a length, not #{type}" if length != nil and type != 'String'
+  { name: found[1]!, type, length, optional: found[4] != nil, unique: found[5] != nil, line }
+
+refuse_keyword := (name: String, line: Int) ->
+  fail line, "#{name} is a keyword of Lerta, which names nothing" if name in KEYWORDS
+
+export is_scalar := (field: Field): Bool -> field.type in SCALARS
+
+export fail := (line: Int, message: String): never -> throw SchemaError("line #{line}: #{message}")

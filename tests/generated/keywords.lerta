@@ -1,0 +1,103 @@
+# fmt: off
+# Generated from a schema by orm: do not edit.
+import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, Table, Value from '../../exports'
+import Row from 'sqlite'
+import Formula from 'std:formula'
+
+export type Unloaded = {}
+
+## The rows that a row has many of, as a formula reads them.
+export interface Many<R>
+  any: ((R) -> Bool) -> Bool
+  count: () -> Int
+
+export interface OrderRef
+  id: Int
+  group: Int
+  select: String?
+  parent_id: Int?
+  parent: OrderRef?
+  orders: Many<OrderRef>
+
+export struct Order<ParentLoaded = Unloaded, OrdersLoaded = Unloaded>
+  id: Int
+  group: Int
+  select: String?
+  parent_id: Int?
+  parent: ParentLoaded
+  orders: OrdersLoaded
+
+export struct NewOrder
+  group: Int
+  select: String? = nil
+  parent_id: Int? = nil
+
+ORDERS_TABLE: Table =
+  name: 'orders'
+  columns: [{ name: 'group', sql_type: 'INTEGER', optional: false, unique: false, references: nil }, { name: 'select', sql_type: 'TEXT', optional: true, unique: false, references: nil }, { name: 'parent_id', sql_type: 'INTEGER', optional: true, unique: false, references: 'orders' }]
+  belongs_to: [{ name: 'parent', table: 'orders', column: 'parent_id' }]
+  has_many: [{ name: 'orders', table: 'orders', column: 'parent_id' }]
+  indexes: [{ columns: ['group'], unique: false }, { columns: ['group', 'select'], unique: true }]
+
+order_of := (row: Row): Order -> Order({ id: row.int('id')!, group: row.int('group')!, select: row.text('select'), parent_id: row.int('parent_id'), parent: {}, orders: {} })
+
+export class OrdersQuery<ParentLoaded = Unloaded, OrdersLoaded = Unloaded>
+  args
+    query: Query
+    load: (Order[]) -> Order<ParentLoaded, OrdersLoaded>[]
+
+  where := (condition: Formula<(OrderRef) -> Bool, Value>): OrdersQuery<ParentLoaded, OrdersLoaded> ->
+    @derived(@query.where(condition))
+  order_by := <V>(key: Formula<(OrderRef) -> V, Value>): OrdersQuery<ParentLoaded, OrdersLoaded> ->
+    @derived(@query.order_by(key, false))
+  order_by_desc := <V>(key: Formula<(OrderRef) -> V, Value>): OrdersQuery<ParentLoaded, OrdersLoaded> ->
+    @derived(@query.order_by(key, true))
+  limit := (count: Int): OrdersQuery<ParentLoaded, OrdersLoaded> -> @derived(@query.limit_to(count))
+  offset := (count: Int): OrdersQuery<ParentLoaded, OrdersLoaded> -> @derived(@query.skip(count))
+  where_in := (column: String, ids: Int[]): OrdersQuery<ParentLoaded, OrdersLoaded> ->
+    @derived(@query.where_in(column, ids))
+
+  all := (): Order<ParentLoaded, OrdersLoaded>[] -> @load([order_of(row) for row in @query.rows()])
+  first := (): Order<ParentLoaded, OrdersLoaded>? ->
+    rows := @derived(@query.narrowed(1)).all()
+    rows.is_empty() then nil else rows[0]
+  count := (): Int -> @query.count()
+  delete := (): Int -> @query.delete()
+  update := (changes: Partial<NewOrder>): Int -> @query.update(columns_of(changes))
+  insert := (row: NewOrder): Order ->
+    id := @query.insert([('group', row.group), ('select', row.select), ('parent_id', row.parent_id)])
+    Order({ id, group: row.group, select: row.select, parent_id: row.parent_id, parent: {}, orders: {} })
+
+  private derived := (query: Query) -> OrdersQuery<ParentLoaded, OrdersLoaded>({ query, load: @load })
+
+  with_parent := <NestedParentLoaded = Unloaded, NestedOrdersLoaded = Unloaded>(
+    related: OrdersQuery<NestedParentLoaded, NestedOrdersLoaded> = orders_query(@query)
+  ): OrdersQuery<Order<NestedParentLoaded, NestedOrdersLoaded>?, OrdersLoaded> ->
+    load := (rows: Order[]) ->
+      owners := @load(rows)
+      found := by_id(related.where_in('id', ids_of(owners, (row) -> row.parent_id)).all(), (row) -> row.id)
+      [Order<Order<NestedParentLoaded, NestedOrdersLoaded>?, OrdersLoaded>({ id: row.id, group: row.group, select: row.select, parent_id: row.parent_id, parent: lookup(found, row.parent_id), orders: row.orders }) for row in owners]
+    OrdersQuery<Order<NestedParentLoaded, NestedOrdersLoaded>?, OrdersLoaded>({ query: @query, load })
+
+  with_orders := <NestedParentLoaded = Unloaded, NestedOrdersLoaded = Unloaded>(
+    related: OrdersQuery<NestedParentLoaded, NestedOrdersLoaded> = orders_query(@query)
+  ): OrdersQuery<ParentLoaded, Order<NestedParentLoaded, NestedOrdersLoaded>[]> ->
+    load := (rows: Order[]) ->
+      owners := @load(rows)
+      found := grouped(related.where_in('parent_id', [row.id for row in owners]).all(), (row) -> row.parent_id)
+      [Order<ParentLoaded, Order<NestedParentLoaded, NestedOrdersLoaded>[]>({ id: row.id, group: row.group, select: row.select, parent_id: row.parent_id, parent: row.parent, orders: found[row.id] else [] }) for row in owners]
+    OrdersQuery<ParentLoaded, Order<NestedParentLoaded, NestedOrdersLoaded>[]>({ query: @query, load })
+
+TABLES := Map([('orders', ORDERS_TABLE)])
+
+orders_query := (query: Query) -> OrdersQuery<Unloaded, Unloaded>({ query: query.of('orders'), load: (rows) -> rows })
+
+## The tables of the schema, of the connection.
+export class Schema
+  args
+    connection: Connection
+  orders: OrdersQuery<Unloaded, Unloaded> = orders_query(Query({ connection: @connection, tables: TABLES, table: ORDERS_TABLE }))
+
+  ## Creates the tables and their indexes that do not exist.
+  create_tables := (): void ->
+    @connection.execute(statement, []) for statement in create_statements([ORDERS_TABLE])

@@ -1,0 +1,46 @@
+# The values that a query takes, and their conversion to SQLite's.
+import Row, Value as Stored from 'sqlite'
+import serialize, Serializable, ShapeKind, WriteFailure from 'std:serialize'
+
+## A value of a column, as the formulas of the queries take it from outside them.
+export type Value = (Int | Float | String | Bool)?
+
+export stored := (value: Value): Stored ->
+  if value is Bool
+    value then 1 else 0
+  else
+    value
+
+## The value of a column of `Bool`, which SQLite keeps as an integer.
+export bool_of := (row: Row, name: String): Bool? -> row.int(name)?.equals(1)
+
+## The columns that a Partial of a row's fields gives, by their names, in their order.
+export columns_of := <P: Serializable>(changes: P): (String, Value)[] ->
+  writer := ColumnWriter()
+  serialize writer, changes
+  writer.columns
+
+# Writes the fields of a record of scalars as columns.
+class ColumnWriter
+  columns: (String, Value)[] = []
+  private var key: String?
+
+  write_nil := -> @put nil
+  write_bool := (value: Bool) -> @put value
+  write_int := (value: Int) -> @put value
+  write_uint64 := (value: UInt64): void -> @refuse()
+  write_float := (value: Float, kind: ShapeKind) -> @put value
+  write_string := (value: String, kind: ShapeKind) -> @put value
+  write_binary := (value: Binary): void -> @refuse()
+  write_datetime := (seconds: Float, kind: ShapeKind): void -> @refuse()
+  begin_list := (kind: ShapeKind): void -> @refuse()
+  next_item := (): void -> @refuse()
+  end_list := (): void -> @refuse()
+  begin_map := (kind: ShapeKind) -> @refuse() if @key != nil
+  write_key := (key: String) -> @key = key
+  end_map := (): void -> return
+  fail := (failure: WriteFailure) -> throw ValueError("columns of #{failure}")
+
+  private
+    put := (value: Value) -> @columns.push (@key!, value)
+    refuse := -> throw ValueError("a column of #{@key else 'no name'} is no scalar")

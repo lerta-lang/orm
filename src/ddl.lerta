@@ -1,0 +1,30 @@
+# The statements that create the tables of a schema.
+import Column, identifier, Table from './model'
+
+## CREATE TABLE and CREATE INDEX of each table.
+export create_statements := (tables: Table[]): String[] ->
+  [statement for table in tables for statement in statements_of(table)]
+
+statements_of := (table: Table) ->
+  name := identifier(table.name)
+  columns := ['id INTEGER PRIMARY KEY'] + [definition(column) for column in table.columns]
+  create := "CREATE TABLE IF NOT EXISTS #{name} (#{columns.join(', ')})"
+
+  # An index is named by its kind and its columns, which `__` parts, as no name has it, so that an
+  # index of other columns is of another name.
+  indexes := [
+    for index in table.indexes
+      kind := index.unique then 'UNIQUE INDEX' else 'INDEX'
+      columns_of := [identifier(column) for column in index.columns].join(', ')
+      suffix := index.unique then 'unique' else 'index'
+      indexed := identifier([table.name, index.columns..., suffix].join('__'))
+      "CREATE #{kind} IF NOT EXISTS #{indexed} ON #{name} (#{columns_of})"
+  ]
+  [create, indexes...]
+
+definition := (column: Column) ->
+  parts := [identifier(column.name), column.sql_type]
+  parts.push 'NOT NULL' unless column.optional
+  parts.push 'UNIQUE' if column.unique
+  parts.push "REFERENCES #{identifier(table)}(id)" if table := column.references
+  parts.join(' ')

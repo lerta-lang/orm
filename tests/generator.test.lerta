@@ -1,0 +1,81 @@
+import generate, SchemaError from '../exports'
+import read_text from 'std:io'
+import env from 'std:process'
+import assert_throws, describe, test from 'std:test'
+
+# The module generated of the schema of the name, and the one kept beside it, as the setup copied
+# them.
+generated := (name: String) ->
+  shared := env['LERTA_TEST_SETUP_DIR']!
+  source := (await read_text("#{shared}/#{name}.orm"))!
+  (generate(source, '../../exports'), (await read_text("#{shared}/#{name}.lerta"))!)
+
+refused := (source: String, message: String) ->
+  assert_throws SchemaError(message), -> generate(source)
+
+describe 'generate', ->
+  test 'writes the modules that the tests use', ->
+    for name in ['schema', 'blog', 'keywords']
+      (written, kept) := await generated(name)
+      assert written == kept
+
+  test 'refuses a source that it cannot read', ->
+    refused '  name: String', 'line 1: a field outside a table'
+    refused '# none', 'line 1: no tables'
+    refused "table sqlite_x: X\n  n: Int", 'line 1: sqlite_x is a name that SQLite keeps for itself'
+    refused "table if: X\n  n: Int", 'line 1: if is a keyword of Lerta, which names nothing'
+    refused
+      "table teams: Team\n  people: Int\ntable people: Person\n  team: Team"
+      'line 4: teams has two fields named people'
+    refused
+      "table bs: B\n  owner: B?\ntable as: A\n  b: B\ntable cs: NestedOwnerLoaded\n  n: Int"
+      'line 1: the code of bs would name NestedOwnerLoaded, which is taken'
+    refused "table a: X\n  n: Int\ntable a: Y\n  m: Int", 'line 3: two tables named a'
+    refused "table people: Person\n  name: Text", 'line 2: no table has rows of Text'
+    refused "table people: Person\n  age: Int(3)", 'line 2: only a String has a length, not Int'
+    refused
+      "table people: Person\n  name String"
+      'line 2: neither a table, a field nor an index: name String'
+    refused "table people: Person\n  n: Int\n  index (age)", 'line 3: people has no field age'
+    twice := "table a: Person\n  n: Int\ntable b: Person\n  n: Int"
+    refused twice, 'line 3: two tables of rows of Person'
+    refused
+      "table people: Person\n  team_id: Int\n  team: Person"
+      'line 3: people has two fields named team_id'
+    refused "table people: Person\n  id: Int", 'line 2: people has two fields named id'
+    refused
+      "table people: Person\n  if: Int"
+      'line 2: if is a keyword of Lerta, which names nothing'
+    refused "table x: X\ntable a_: A", 'line 2: neither a table, a field nor an index: table a_: A'
+    refused "table maps: Map\n  n: Int", 'line 1: the code of maps would name Map, which is taken'
+    refused
+      "table connection: Conn\n  n: Int"
+      'line 1: the code of connection would name connection, which is taken'
+    refused
+      "table things: ThingLoaded\n  n: Int\ntable xs: X\n  thing: ThingLoaded"
+      'line 3: the code of xs would name ThingLoaded, which is taken'
+    refused
+      "table people: Person\n  name: String(0)"
+      'line 2: a length of a String is a count of 1 or more, not 0'
+    refused
+      "table people: Person\n  name: String\n  unique (name, name)"
+      'line 3: name is in the index twice'
+    refused
+      "table people: Person\n  index (a,,b)"
+      'line 2: neither a table, a field nor an index: index (a,,b)'
+    refused 'table things: Thing', 'line 1: things has no fields'
+    refused
+      "table people: Person\n  team2: Person?\n  team_2: Person?"
+      'line 1: the code of people would name Team2Loaded, which is taken'
+    refused
+      "table bs: B\n  owner: B?\ntable as: A\n  nested_owner: B?\n  b: B"
+      'line 3: the code of as would name NestedOwnerLoaded, which is taken'
+    refused
+      "table tables: TABLES\n  n: Int"
+      'line 1: the code of tables would name TABLES, which is taken'
+    refused
+      "table people: Person\n  n: Int\ntable persons: PersonRef\n  n: Int"
+      'line 3: the code of persons would name PersonRef, which is taken'
+
+  test 'names a table apart from its rows, whatever their case', ->
+    assert generate("table a: A\n  y: Int").contains('A_TABLE: Table =')

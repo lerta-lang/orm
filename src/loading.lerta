@@ -1,0 +1,37 @@
+# What the generated queries load the rows of relations by.
+
+## The rows by their ids.
+export by_id := <R>(rows: R[], id: (R) -> Int): Map<Int, R> ->
+  Map(
+    [
+      for row in rows
+        (id(row), row)
+    ]
+  )
+
+## The row of the id, if there is one.
+export lookup := <R>(rows: Map<Int, R>, id: Int?): R? ->
+  return nil if id == nil
+  rows[id]
+
+## The row of the id, which a relation that a row cannot be without refers to: a query that loads
+## it, given rows that leave it out, as by a condition, is an error.
+export required := <R>(rows: Map<Int, R>, id: Int, relation: String): R ->
+  rows[id] else throw ValueError(
+    "no #{relation} of a row loaded: the query left it out, or none has its id"
+  )
+
+## The rows by the id that each refers to, of those that refer to one.
+export grouped := <R>(rows: R[], id: (R) -> Int?): Map<Int, R[]> ->
+  groups: Map<Int, R[]>
+  for row in rows
+    if key := id(row)
+      groups[key, default: []].push(row)
+  groups
+
+## The ids that the rows refer to, of those that refer to one.
+export ids_of := <R>(rows: R[], id: (R) -> Int?): Int[] ->
+  ids: Int[]
+  for row in rows
+    ids.push key if key := id(row)
+  ids

@@ -1,0 +1,33 @@
+# The tables of a schema as the generated code describes them to the queries.
+
+## A column, as CREATE TABLE declares it: `sql_type` as `INTEGER` or `VARCHAR(100)`, and the table
+## that it refers to, if it is a foreign key.
+export struct Column
+  name: String
+  sql_type: String
+  optional: Bool
+  unique: Bool
+  references: String?
+
+## A relation of a table: `belongs_to`, by the table's own column, or `has_many`, by the column of
+## the other table, both named by `column`.
+export struct Relation
+  name: String
+  table: String
+  column: String
+
+export struct Index
+  columns: String[]
+  unique: Bool
+
+## A table, whose rows have the column `id` beside its columns.
+export struct Table
+  name: String
+  columns: Column[]
+  belongs_to: Relation[]
+  has_many: Relation[]
+  indexes: Index[]
+
+## The name as SQL reads it, quoted, so that a keyword is a name too: the schema's names are of
+## letters, digits and `_` alone.
+export identifier := (name: String): String -> "\"#{name}\""

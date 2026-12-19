@@ -1,0 +1,6 @@
+# Copies the schemas and the modules generated of them to where the tests read them.
+import copy_file, list_dir from 'std:io'
+import env from 'std:process'
+
+shared := env['LERTA_TEST_SETUP_DIR']!
+await copy_file("generated/#{name}", "#{shared}/#{name}") for name in list_dir('generated')

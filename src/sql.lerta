@@ -1,0 +1,220 @@
+# The SQL of a formula: the condition or the value that it computes of a row of a table.
+import identifier, Table from './model'
+import Value from './values'
+import encode_json from 'std:json'
+import INFINITY from 'std:math'
+import
+  BinaryOperation, Formula, Function, Member, MethodCall, Otherwise, Outside, OutsideList,
+  Parameter, Term, UnaryOperation, Within
+from 'std:formula'
+
+UNARY_OPERATORS := Map([('not', 'NOT '), ('-', '-'), ('~', '~')])
+
+## A part of a statement: its SQL and the values of its `?`s, in their order.
+export struct Fragment
+  sql: String
+  values: Value[] = []
+
+## A formula that a query cannot compute in SQL.
+export struct FormulaError: Error
+  message: String
+
+## The fragment of the formula of one parameter, a row of `table` named `alias` in the statement.
+export fragment_of := <F>(
+  formula: Formula<F, Value>, table: Table, alias: String, tables: Map<String, Table>
+): Fragment ->
+  translation := Translation({
+    tables
+    outside: formula.outside
+    outside_lists: formula.outside_lists
+    prefix: alias
+  })
+  scope := Map([(formula.parameters[0], Bound({ table, alias }))])
+  translation.sql(formula.body, scope)
+
+# A row that a name of the formula reads: of the table, named `alias` in the statement.
+struct Bound
+  table: Table
+  alias: String
+
+OPERATORS := Map(
+  [
+    ('==', 'IS')
+    ('!=', 'IS NOT')
+    ('and', 'AND')
+    ('or', 'OR')
+    ('in', 'IN')
+    ('<', '<')
+    ('<=', '<=')
+    ('>', '>')
+    ('>=', '>=')
+    ('+', '+')
+    ('-', '-')
+    ('*', '*')
+    ('/', '/')
+    ('%', '%')
+  ]
+)
+
+class Translation
+  args
+    tables: Map<String, Table>
+    outside: Value[]
+    outside_lists: Value[][]
+
+    # The alias of the formula's row, which those of the rows of its subqueries extend.
+    prefix: String
+
+  private var subqueries = 0
+
+  sql := (term: Term, scope: Map<String, Bound>): Fragment ->
+    case term
+      when Member then @member(term, scope)
+      when Outside then Fragment({ sql: '?', values: [@outside[term.index]] })
+      when OutsideList then listed(@outside_lists[term.index])
+      when UnaryOperation
+        operand := @sql(term.operand, scope)
+        operator := UNARY_OPERATORS[term.operator] else fail("the operator #{term.operator}")
+        Fragment({ sql: "(#{operator}#{operand.sql})", values: operand.values })
+      when BinaryOperation
+        is_join :=
+          term.operator == '+' and (@is_text(term.left, scope) or @is_text(term.right, scope))
+        operator :=
+          is_join then '||' else OPERATORS[term.operator] else fail("the operator #{term.operator}")
+        left := @sql(term.left, scope)
+        if operator == 'IN' and term.right is not OutsideList
+          right := @sql(term.right, scope)
+          return
+            sql: "(instr(#{right.sql}, #{left.sql}) > 0)"
+            values: [right.values..., left.values...]
+        compared := joined([left, @sql(term.right, scope)], " #{operator} ")
+
+        # The list leaves nil out, so NULL, in no list, is tested apart.
+        if operator == 'IN'
+          nil_listed := @holds_nil(term.right) then '1' else '0'
+          sql := "(CASE WHEN #{left.sql} IS NULL THEN #{nil_listed} ELSE #{compared.sql} END)"
+          Fragment({ sql, values: [left.values..., compared.values...] })
+        else
+          compared
+      when Within
+        value := @sql(term.value, scope)
+        first := @sql(term.first, scope)
+        last := @sql(term.last, scope)
+        if term.inclusive
+          joined([value, first, last], ' BETWEEN ', ' AND ')
+        else
+          joined([value, first, value, last], ' >= ', ' AND ', ' < ')
+      when Otherwise
+        both := joined([@sql(term.value, scope), @sql(term.fallback, scope)], ', ')
+        Fragment({ sql: "COALESCE#{both.sql}", values: both.values })
+      when MethodCall then @method_call(term, scope)
+      when Parameter then fail("the row #{term.name}, which is no value")
+      else fail('a term that is no column, operator or relation')
+
+  private
+    holds_nil := (term: Term): Bool ->
+      term is OutsideList and @outside_lists[term.index].any((value) -> value == nil)
+
+    # A column of a row, or of the row that a row belongs to, which a subquery reads.
+    member := (member: Member, scope: Map<String, Bound>): Fragment ->
+      { object, name } := member
+      table := @table_of(object, scope)
+      is_column := name == 'id' or table.columns.any((column) -> column.name == name)
+      fail "the member #{name} of #{table.name}, which is no column" unless is_column
+      return Fragment("#{@bound(object, scope).alias}.#{identifier(name)}") if object is Parameter
+      owner := object as Member!
+      relation := @table_of(owner.object, scope).belongs_to.find((each) -> each.name == owner.name)!
+      key := @member(Member(owner..., name: relation.column, optional: false), scope)
+      alias := @next_alias()
+      from := "#{identifier(table.name)} #{alias}"
+      sql := "(SELECT #{alias}.#{identifier(name)} FROM #{from} WHERE #{alias}.id = #{key.sql})"
+      { key..., sql }
+
+    # `any` and `count` of the rows that a row has many of.
+    method_call := (call: MethodCall, scope: Map<String, Bound>): Fragment ->
+      owner := call.object as Member else fail("the method #{call.name} of a value")
+      relation := @table_of(owner.object, scope).has_many.find((each) -> each.name == owner.name)
+      found := relation else fail("the method #{call.name} of #{owner.name}, which is no relation")
+      table := @tables[found.table]!
+      alias := @next_alias()
+      key := @member(Member(owner..., name: 'id', optional: false), scope)
+      column := "#{alias}.#{identifier(found.column)}"
+      from := "FROM #{identifier(table.name)} #{alias} WHERE #{column} = #{key.sql}"
+      computed :=
+        case call.name
+          when 'count' then Fragment({ sql: "(SELECT COUNT(*) #{from})", values: key.values })
+          when 'any'
+            test := call.arguments[0] as Function else fail('any of no function')
+            inner := Map([(name, bound) for (name, bound) in scope])
+            inner[test.parameters[0]] = Bound({ table, alias })
+            condition := @sql(test.body, inner)
+            Fragment({
+              sql: "EXISTS (SELECT 1 #{from} AND #{condition.sql})"
+              values: [key.values..., condition.values...]
+            })
+          else fail("the method #{call.name}")
+      return computed if owner.object is Parameter
+
+      # Of a row that a row may not belong to, as `p.team?.people`, which is nil without it.
+      Fragment({
+        sql: "(CASE WHEN #{key.sql} IS NULL THEN NULL ELSE #{computed.sql} END)"
+        values: [key.values..., computed.values...]
+      })
+
+    # Whether the term is a String, whose `+` joins: a column of text, a String outside, or what
+    # joins them.
+    is_text := (term: Term, scope: Map<String, Bound>): Bool ->
+      case term
+        when Outside then @outside[term.index] is String
+        when Member
+          table := @table_of(term.object, scope)
+          column := table.columns.find((each) -> each.name == term.name)
+          type := column?.sql_type else 'INTEGER'
+          type == 'TEXT' or type.starts_with('VARCHAR')
+        when BinaryOperation
+          term.operator == '+' and (@is_text(term.left, scope) or @is_text(term.right, scope))
+        when Otherwise then @is_text(term.value, scope) or @is_text(term.fallback, scope)
+        else false
+
+    # The table of the rows that the term is: a parameter's, or that of a relation it belongs to.
+    table_of := (term: Term, scope: Map<String, Bound>): Table ->
+      return @bound(term, scope).table if term is Parameter
+      member := term as Member else fail('a row that is no parameter nor relation')
+      owner := @table_of(member.object, scope)
+      relation := owner.belongs_to.find((each) -> each.name == member.name)
+      found := relation else fail("#{owner.name} has no relation #{member.name}")
+      @tables[found.table]!
+
+    bound := (parameter: Parameter, scope: Map<String, Bound>) -> scope[parameter.name]!
+
+    next_alias := ->
+      @subqueries += 1
+      "#{@prefix}_#{@subqueries}"
+
+# The fragments joined by the separators in turn, in parentheses.
+joined := (parts: Fragment[], separators: String...) ->
+  var sql = parts[0].sql
+  for separator at index in separators
+    sql += separator + parts[index + 1].sql
+  Fragment({ sql: "(#{sql})", values: [value for part in parts for value in part.values] })
+
+fail := (what: String) -> throw FormulaError("SQL cannot compute #{what}")
+
+## A list as one parameter, which SQLite unpacks: a parameter each would meet its limit of 32766.
+export listed := (values: Value[]): Fragment ->
+  Fragment({
+    sql: '(SELECT value FROM json_each(?) WHERE value IS NOT NULL)'
+    values: ["[#{[json_of(value) for value in values].join(',')}]"]
+  })
+
+json_of := (value: Value): String ->
+  case value
+    when Int then encode_json(value)
+    when Float
+      if value == INFINITY or value == -INFINITY
+        fail "the Float #{value} in a list, which JSON cannot hold"
+      encode_json(value)
+    when String then encode_json(value)
+    when Bool
+      value then '1' else '0'
+    else 'null'

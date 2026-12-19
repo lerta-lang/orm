@@ -1,0 +1,61 @@
+import Schema from './generated/blog'
+import FormulaError from '../exports'
+import INFINITY from 'std:math'
+import SQLite from 'sqlite'
+import assert_throws, describe, test from 'std:test'
+
+blog := ->
+  db := Schema(SQLite.open(':memory:'))
+  db.create_tables()
+  ann := db.people.insert({ name: 'ann', score: 1.5 })
+  bob := db.people.insert({ name: 'bob', score: 0.5, manager_id: ann.id })
+  db.articles.insert { title: 'one', author_id: bob.id, editor_id: ann.id }
+  db.articles.insert { title: 'two', author_id: bob.id }
+  db
+
+describe 'relations of one table to another twice, and to itself', ->
+  test 'name the rows that refer by each relation apart', ->
+    db := blog()
+    assert db.people.where(.articles_of_author.count() == 2).count() == 1
+    assert
+      [p.name for p in db.people.where(.articles_of_editor.any(.title == 'one')).all()] == ['ann']
+    assert [p.name for p in db.people.where(.manager?.name == 'ann').all()] == ['bob']
+    assert [p.name for p in db.people.where(.people.any(.score < 1.0)).all()] == ['ann']
+
+  test 'load a row that a row belongs to, which it may not belong to none of', ->
+    db := blog()
+    articles := db
+      .articles
+      .with_author(db.people.with_manager())
+      .with_editor()
+      .order_by(.title)
+      .all()
+    assert [a.author.name for a in articles] == ['bob', 'bob']
+    assert articles[0].author.manager?.name == 'ann'
+    assert [a.editor?.name for a in articles] == ['ann', nil]
+
+  test 'load the rows of a table that has its own', ->
+    db := blog()
+    people := db.people.with_people().with_articles_of_author().order_by(.name).all()
+    managed := [
+      for p in people
+        [q.name for q in p.people]
+    ]
+    assert managed == [['bob'], []]
+    assert [p.articles_of_author.length for p in people] == [0, 2]
+
+  test 'read a relation of a relation, and refuse a row left out that a row cannot be without', ->
+    db := blog()
+    assert db.articles.where(.author.manager?.name == 'ann').count() == 2
+    missing := ValueError('no author of a row loaded: the query left it out, or none has its id')
+    assert_throws missing, -> db.articles.with_author(db.people.where(.score > 9.0)).all()
+    db.articles.insert { title: 'three', author_id: 99 }
+    assert_throws missing, -> db.articles.with_author().all()
+
+describe 'a list of Floats', ->
+  test 'refuses one that JSON cannot hold', ->
+    db := blog()
+    assert db.people.where(.score in [0.5, 2.0]).count() == 1
+    assert_throws
+      FormulaError('SQL cannot compute the Float inf in a list, which JSON cannot hold')
+      -> db.people.where(.score in [INFINITY])

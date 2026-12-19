@@ -1,0 +1,8 @@
+# The Lerta code of a schema's source.
+import emit from './emit'
+import resolve from './resolve'
+import parse_schema from './source'
+
+## The module of the tables of the source, which imports this package by `package`.
+export generate := (source: String, package: String = 'orm'): String ->
+  emit(resolve(parse_schema(source)), package)

@@ -1,0 +1,20 @@
+# Writes the Lerta code of a schema's source:
+# `lerta run tools/generate.lerta -- schema.orm schema.lerta`.
+import generate from '../src/generator/generate'
+import read_text, write_file from 'std:io'
+import argv from 'std:process'
+import parse_args from 'std:args'
+
+struct Args
+  package := 'orm'
+  source: String
+  output: String
+
+SPEC :=
+  package: { help: 'the alias by which the module imports orm' }
+  source: { positional: true, value: 'schema' }
+  output: { positional: true, value: 'module' }
+
+args := parse_args<Args>(argv, SPEC)
+source := await read_text(args.source) else throw ValueError("#{args.source} is not UTF-8")
+await write_file(args.output, generate(source, args.package))

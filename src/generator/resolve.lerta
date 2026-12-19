@@ -1,0 +1,133 @@
+# The tables of a schema's source with their relations resolved: each relation to a row type is a
+# column of its id and a belongs_to, and the table of that type has many of the rows.
+import fail, Field, is_scalar, TableSource from './source'
+
+export struct ColumnSpec
+  name: String
+  type: String
+  sql_type: String
+  optional: Bool
+  unique: Bool
+  references: String?
+
+## A relation, by its name in the rows: the name of the table of the other rows, and the column
+## that refers from one row to another.
+export struct RelationSpec
+  name: String
+  table: String
+  column: String
+
+  # Of a belongs_to: whether a row may belong to none.
+  optional: Bool
+
+export class TableSpec
+  args
+    name: String
+    row: String
+    line: Int
+    columns: ColumnSpec[]
+    indexes: (String[], Bool)[]
+  belongs_to: RelationSpec[] = []
+  has_many: RelationSpec[] = []
+
+SQL_TYPES := Map([('Int', 'INTEGER'), ('Float', 'REAL'), ('Bool', 'BOOLEAN'), ('String', 'TEXT')])
+
+## The tables, whose relations name the tables of their row types.
+export resolve := (sources: TableSource[]): TableSpec[] ->
+  by_row: Map<String, TableSource>
+  names: String[]
+  for source in sources
+    fail source.line, "two tables named #{source.name}" if source.name in names
+    names.push source.name
+    fail source.line, "two tables of rows of #{source.row}" if source.row in by_row
+    by_row[source.row] = source
+  tables := [
+    for source in sources
+      table_of(source, by_row)
+  ]
+  specs := Map([(table.row, table) for table in tables])
+
+  # The names of each table's rows, which a field, a column of a relation or a relation of the
+  # rows that refer to it takes.
+  taken := Map(
+    [
+      for source in sources
+        (source.name, Fields(table: source.name, line: source.line))
+    ]
+  )
+  for source in sources
+    fields := taken[source.name]!
+    for field in source.fields
+      fields.take field.name, field.line
+      fields.take "#{field.name}_id", field.line unless is_scalar(field)
+  for source at index in sources
+    table := tables[index]
+    for field in source.fields
+      continue if is_scalar(field)
+      parent := specs[field.type]!
+      inverse := taken[parent.name]!
+      inverse.take inverse_name(source, field), field.line
+      column := "#{field.name}_id"
+      table.belongs_to.push {
+        name: field.name
+        table: parent.name
+        column
+        optional: field.optional
+      }
+      parent.has_many.push {
+        name: inverse_name(source, field)
+        table: table.name
+        column
+        optional: false
+      }
+  tables
+
+# The names of the fields of a table's rows, `id` first.
+class Fields
+  args
+    table: String
+    line: Int
+  private names := Set(['id'])
+
+  take := (name: String, line: Int) ->
+    fail line, "#{@table} has two fields named #{name}" if name in @names
+    @names.add(name)
+
+table_of := (source: TableSource, by_row: Map<String, TableSource>) ->
+  columns := [
+    for field in source.fields
+      column_of(field, by_row)
+  ]
+  indexes := [
+    for index in source.indexes
+      fields := [
+        for name in index.fields
+          field := source.fields.find((each) -> each.name == name)
+          found := field else fail(index.line, "#{source.name} has no field #{name}")
+          is_scalar(found) then name else "#{name}_id"
+      ]
+      (fields, index.unique)
+  ]
+  TableSpec({ name: source.name, row: source.row, line: source.line, columns, indexes })
+
+column_of := (field: Field, by_row: Map<String, TableSource>): ColumnSpec ->
+  { name, optional, unique } := field
+  if is_scalar(field)
+    var sql_type = SQL_TYPES[field.type]!
+    sql_type = "VARCHAR(#{length})" if length := field.length
+    return { name, type: field.type, sql_type, optional, unique, references: nil }
+  parent := by_row[field.type] else fail(field.line, "no table has rows of #{field.type}")
+  {
+    name: "#{name}_id"
+    type: 'Int'
+    sql_type: 'INTEGER'
+    optional
+    unique
+    references: parent.name
+  }
+
+# The name of the rows that refer to another by the field: their table's, or, where the table has
+# two fields of the other's rows, the table's of the field's.
+inverse_name := (source: TableSource, field: Field) ->
+  alike := [each for each in source.fields when each.type == field.type].length
+  alike == 1 then source.name else "#{source.name}_of_#{field.name}"

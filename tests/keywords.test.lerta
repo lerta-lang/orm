@@ -1,0 +1,12 @@
+import Schema from './generated/keywords'
+import SQLite from 'sqlite'
+import describe, test from 'std:test'
+
+describe 'names that are keywords of SQL', ->
+  test 'name tables, columns and indexes', ->
+    db := Schema(SQLite.open(':memory:'))
+    db.create_tables()
+    first := db.orders.insert({ group: 1, select: 'x' })
+    db.orders.insert { group: 2, parent_id: first.id }
+    assert db.orders.where((.parent?.select else '') + 'y' == 'xy').count() == 1
+    assert db.orders.where(.orders.any(.group == 2)).with_orders().first()?.orders.length == 1

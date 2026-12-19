@@ -1,0 +1,11 @@
+# The schema of the tests.
+table teams: Team
+  name: String(100) unique
+
+table people: Person
+  name: String(100)
+  age: Int
+  active: Bool
+  email: String? unique
+  team: Team?
+  index (team, age)
