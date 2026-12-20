@@ -1,4 +1,4 @@
 dependencies:
-  'mysql': '../mysql'
-  'pg': '../pg'
-  'sqlite': '../sqlite'
+  'mysql': 'github.com/lerta-lang/mysql@0.3.1'
+  'pg': 'github.com/lerta-lang/pg@0.2.2'
+  'sqlite': 'github.com/lerta-lang/sqlite@0.4.1'
