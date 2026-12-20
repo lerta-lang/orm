@@ -8,7 +8,7 @@ import LocalDateTime, UTCDateTime from 'std:time'
 JST := 9 * 3600
 
 opened := (database: Database, time_zone: String): Promise<(Connection, Schema)> ->
-  connection := await database.open('times', time_zone)
+  connection := await database.open('times', { time_zone })
   db := Schema(connection)
   await db.create_tables()
   (connection, db)
@@ -193,11 +193,11 @@ describe 'the text of a time', ->
 describe 'a time zone', ->
   test 'is an offset of the hours and the minutes that MySQL takes', ->
     for time_zone in ['+14:00', '-13:59', '-00:00']
-      await DATABASES[0].open('times', time_zone)
+      await DATABASES[0].open('times', { time_zone })
     for time_zone in ['+9:00', '+14:30', '-14:00', 'Z', '+09:60', '+0900']
       refused := ValueError
         "a time zone is an offset from UTC of -13:59 to +14:00, as +09:00, not #{time_zone}"
-      await assert_rejects(refused, DATABASES[0].open('times', time_zone))
+      await assert_rejects(refused, DATABASES[0].open('times', { time_zone }))
 
 for database in DATABASES
   if database.name != 'SQLite'

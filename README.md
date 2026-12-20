@@ -51,9 +51,11 @@ The connection is of the module of the database, which gives its package's class
 
 | Module | |
 |---|---|
-| `orm/sqlite` | `connection_of(database: SQLite, time_zone = '+00:00')`, with `SQLite`, `OpenMode` and `SQLiteError` of [sqlite](../sqlite) |
-| `orm/mysql` | `connection_of(database: MySQL, time_zone = '+00:00')`, with `MySQL` and `MySQLError` of [mysql](../mysql): `await connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app'))` |
-| `orm/postgres` | `connection_of(database: PostgreSQL, time_zone = '+00:00')`, with `PostgreSQL` and `PostgreSQLError` of [pg](../pg) |
+| `orm/sqlite` | `connection_of(database: SQLite, { time_zone = '+00:00', log })`, with `SQLite`, `OpenMode` and `SQLiteError` of [sqlite](../sqlite) |
+| `orm/mysql` | `connection_of(database: MySQL, { time_zone = '+00:00', log })`, with `MySQL` and `MySQLError` of [mysql](../mysql): `await connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app'))` |
+| `orm/postgres` | `connection_of(database: PostgreSQL, { time_zone = '+00:00', log })`, with `PostgreSQL` and `PostgreSQLError` of [pg](../pg) |
+
+`log: (sql, values) -> ...` gives each statement of the queries, the schema and the migrations to a function before it runs, as `log: (sql, values) -> print "#{sql} #{values}"` prints them: the SQL as the database reads it, of `$1` and on in PostgreSQL, and the values as the statement was given them, a time before it is written at the offset. The statements that set up the session and those that begin and end a transaction are not given to it.
 
 `connection_of` gives a `Promise` of the connection, SQLite's too, whose times are at the offset from UTC of `time_zone` (see [Times](#times)).
 

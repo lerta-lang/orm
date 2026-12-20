@@ -1,0 +1,36 @@
+import DATABASES from './databases'
+import Schema from './generated/schema'
+import Value from '../exports'
+import describe, test from 'std:test'
+
+for database in DATABASES
+  describe database.name, ->
+    test 'gives each statement to the log with its values before it runs, in a transaction too', ->
+      statements: String[]
+      valued: Value[][]
+      log := (sql: String, values: Value[]) ->
+        statements.push sql
+        valued.push values
+      db := Schema(await database.open('log', { log }))
+      await db.create_tables()
+      assert statements[0].starts_with('CREATE TABLE ')
+      statements.clear()
+      valued.clear()
+      await db.teams.where(.name == 'core').all()
+      await db.transaction((inner) -> await inner.teams.insert({ name: 'core' }))
+      await db.teams.where(.name == 'core').delete()
+      failed :=
+        try
+          await db.connection.execute('SELECT * FROM nowhere', [])
+          false
+        catch _: Error
+          true
+      assert failed
+      assert statements.count() == 4
+      assert statements[0].starts_with('SELECT ')
+      assert statements[1].starts_with('INSERT INTO ')
+      assert statements[2].starts_with('DELETE FROM ')
+      assert statements[3] == 'SELECT * FROM nowhere'
+      assert valued == [['core'], ['core'], ['core'], []]
+      placeholder := database.name == 'PostgreSQL' then '$1' else '?'
+      assert statements.take(3).all((sql) -> placeholder in sql and 'core' not in sql)

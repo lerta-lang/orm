@@ -1,5 +1,5 @@
 # The connection of the queries to PostgreSQL, with the package that connects to it.
-import Cells, Connection, connection_by, Driver, Stored from '../src/connection'
+import Cells, Connection, connection_by, Driver, Log, quiet, Stored from '../src/connection'
 import POSTGRES from '../src/dialect'
 import offset_of, offset_text from '../src/time'
 import PostgreSQL, Row as PostgreSQLRow, Transaction, Value as Taken from 'pg'
@@ -8,14 +8,18 @@ export PostgreSQL, PostgreSQLError from 'pg'
 ## The connection of the queries to the database, as `Schema(await connection_of(database))` of
 ## `await PostgreSQL.connect('127.0.0.1', user: 'app', database: 'app')`, whose times are written
 ## at the offset from UTC of `time_zone`, as `+09:00`, which the session's time zone is set to
-## too, so that it reads a time of no offset at it.
-export connection_of := (database: PostgreSQL, time_zone = '+00:00'): Promise<Connection> ->
+## too, so that it reads a time of no offset at it; and which gives each statement of the queries
+## to `log` before it runs it.
+export connection_of := (
+  database: PostgreSQL
+  { time_zone = '+00:00', log: Log = quiet }
+): Promise<Connection> ->
   offset := offset_of(time_zone)
   await database.execute("SET TIME ZONE INTERVAL '#{offset_text(offset)}' HOUR TO MINUTE")
 
   # The text of ISO 8601 that time.lerta reads, of a server that writes another by default.
   await database.execute('SET DateStyle = ISO')
-  connection_by(connected(database, -> database.close()), offset)
+  connection_by(connected(database, -> database.close()), offset, log)
 
 # Of the database or of a transaction, which closes with its body.
 connected := (database: PostgreSQL | Transaction, close: () -> void): Driver ->

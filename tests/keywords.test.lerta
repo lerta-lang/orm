@@ -6,7 +6,7 @@ for database in DATABASES
   describe database.name, ->
     describe 'names that are keywords of SQL', ->
       test 'name tables, columns and indexes', ->
-        db := Schema(await database.open('keywords', '+00:00'))
+        db := Schema(await database.open('keywords'))
         await db.create_tables()
         first := await db.orders.insert({ group: 1, select: 'x' })
         await db.orders.insert({ group: 2, parent_id: first.id })

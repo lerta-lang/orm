@@ -6,7 +6,7 @@ import assert_rejects, describe, test from 'std:test'
 
 # Of SQLite, with its foreign keys checked, as it checks none by default.
 opened := (database: Database, name: String) ->
-  connection := await database.open("migration_#{name}", '+00:00')
+  connection := await database.open("migration_#{name}")
   await connection.execute('PRAGMA foreign_keys = ON', []) if database.name == 'SQLite'
   connection
 

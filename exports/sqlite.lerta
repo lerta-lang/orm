@@ -1,5 +1,5 @@
 # The connection of the queries to SQLite, with the package that opens it.
-import Cells, Connection, connection_by, Driver, Stored from '../src/connection'
+import Cells, Connection, connection_by, Driver, Log, quiet, Stored from '../src/connection'
 import SQLITE from '../src/dialect'
 import offset_of from '../src/time'
 import Row as SQLiteRow, SQLite, Transaction, Value as Taken from 'sqlite'
@@ -7,10 +7,14 @@ export OpenMode, SQLite, SQLiteError from 'sqlite'
 
 ## The connection of the queries to the database, as
 ## `Schema(await connection_of(SQLite.open('app.db')))`, whose times are kept at the offset from
-## UTC of `time_zone`, as `+09:00`.
-export connection_of := (database: SQLite, time_zone = '+00:00'): Promise<Connection> ->
+## UTC of `time_zone`, as `+09:00`, and which gives each statement of the queries to `log` before
+## it runs it.
+export connection_of := (
+  database: SQLite
+  { time_zone = '+00:00', log: Log = quiet }
+): Promise<Connection> ->
   offset := offset_of(time_zone)
-  connection_by(connected(database, -> database.close()), offset)
+  connection_by(connected(database, -> database.close()), offset, log)
 
 # Of the database or of a transaction, which closes with its body.
 connected := (database: SQLite | Transaction, close: () -> void): Driver ->

@@ -6,7 +6,7 @@ import INFINITY from 'std:math'
 import assert_rejects, assert_throws, describe, test from 'std:test'
 
 blog := (database: Database) ->
-  db := Schema(await database.open('relations', '+00:00'))
+  db := Schema(await database.open('relations'))
   await db.create_tables()
   ann := await db.people.insert({ name: 'ann', score: 1.5 })
   bob := await db.people.insert({ name: 'bob', score: 0.5, manager_id: ann.id })

@@ -56,9 +56,18 @@ export struct Connection
   ## Closes the database.
   close: () -> void
 
-## The connection of the driver, whose times are kept at the offset.
-export connection_by := (driver: Driver, offset: Int): Connection ->
-  stored := (values: Value[]): Stored[] ->
+## What a connection gives each statement to before it runs it, with its values, as the database
+## reads the SQL.
+export type Log = (String, Value[]) -> void
+
+## The log that keeps nothing.
+export quiet: Log = (_, _) -> pass
+
+## The connection of the driver, whose times are kept at the offset, which gives each statement
+## to the log.
+export connection_by := (driver: Driver, offset: Int, log: Log): Connection ->
+  stored := (sql: String, values: Value[]): Stored[] ->
+    log sql, values
     [
       for value in values
         stored_of(value, offset)
@@ -68,13 +77,13 @@ export connection_by := (driver: Driver, offset: Int): Connection ->
     offset
     query: (sql, values) ->
       [
-        for cells in await driver.query(sql, stored(values))
+        for cells in await driver.query(sql, stored(sql, values))
           row_of(cells, offset)
       ]
-    execute: (sql, values) -> await driver.execute(sql, stored(values))
-    insert: (sql, values) -> await driver.insert(sql, stored(values))
+    execute: (sql, values) -> await driver.execute(sql, stored(sql, values))
+    insert: (sql, values) -> await driver.insert(sql, stored(sql, values))
     transaction: (body) ->
-      await driver.transaction((inner) -> await body(connection_by(inner, offset)))
+      await driver.transaction((inner) -> await body(connection_by(inner, offset, log)))
     close: driver.close
   })
 

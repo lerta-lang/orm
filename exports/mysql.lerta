@@ -1,5 +1,5 @@
 # The connection of the queries to MySQL, with the package that connects to it.
-import Cells, Connection, connection_by, Driver, Stored from '../src/connection'
+import Cells, Connection, connection_by, Driver, Log, quiet, Stored from '../src/connection'
 import MYSQL from '../src/dialect'
 import offset_of, offset_text from '../src/time'
 import MySQL, Row as MySQLRow, Transaction, Value as Taken from 'mysql'
@@ -8,11 +8,15 @@ export MySQL, MySQLError from 'mysql'
 ## The connection of the queries to the database, as
 ## `Schema(await connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app')))`,
 ## whose times are kept at the offset from UTC of `time_zone`, as `+09:00`, which the session's
-## time zone is set to too, so that NOW() and a TIMESTAMP agree with them.
-export connection_of := (database: MySQL, time_zone = '+00:00'): Promise<Connection> ->
+## time zone is set to too, so that NOW() and a TIMESTAMP agree with them; and which gives each
+## statement of the queries to `log` before it runs it.
+export connection_of := (
+  database: MySQL
+  { time_zone = '+00:00', log: Log = quiet }
+): Promise<Connection> ->
   offset := offset_of(time_zone)
   await database.execute("SET time_zone = '#{offset_text(offset)}'")
-  connection_by(connected(database, -> database.close()), offset)
+  connection_by(connected(database, -> database.close()), offset, log)
 
 # Of the database or of a transaction, which closes with its body.
 connected := (database: MySQL | Transaction, close: () -> void): Driver ->
