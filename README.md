@@ -67,7 +67,7 @@ For each table, it gives:
 | | |
 |---|---|
 | `where(condition)` | The rows of the condition too, a function of a `PersonRef` written as a [formula](../lerta/docs/reference/std.md#stdformula). |
-| `order_by(key)`, `order_by_desc(key)` | In the order of the key, after the orders before it. |
+| `order_by(key)`, `order_by(key, DESC)` | In the order of the key, ascending or descending, as a `SortOrder` (`ASC` or `DESC`) tells, after the orders before it. |
 | `limit(count)`, `offset(count)` | The window of the rows, which each sets in place of the one before it, and which `where` and `order_by` come before whatever their order: a `ValueError` for a count below 0. |
 | `with_<relation>(query = all)` | The rows with those of the relation, which the query gives, with its own relations if it loads them: `db.articles.with_author(db.people.with_team())`. Its conditions and window are of all the rows it loads, not of each row's; a row that it leaves out, of a relation that a row cannot be without, is a `ValueError`. |
 | `all()`, `first()`, `count()` | The rows, the first or nil, their count, each a `Promise`, as are those below. |

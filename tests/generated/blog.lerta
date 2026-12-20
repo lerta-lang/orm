@@ -1,6 +1,6 @@
 # fmt: off
 # Generated from a schema by orm: do not edit.
-import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, required, Row, Table, Value from '../../exports'
+import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, required, Row, SortOrder, Table, Value from '../../exports'
 import Formula from 'std:formula'
 
 export type Unloaded = {}
@@ -51,10 +51,8 @@ export class PeopleQuery<ManagerLoaded = Unloaded, PeopleLoaded = Unloaded, Arti
 
   where := (condition: Formula<(PersonRef) -> Bool, Value>): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
     @derived(@query.where(condition))
-  order_by := <V>(key: Formula<(PersonRef) -> V, Value>): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
-    @derived(@query.order_by(key, false))
-  order_by_desc := <V>(key: Formula<(PersonRef) -> V, Value>): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
-    @derived(@query.order_by(key, true))
+  order_by := <V>(key: Formula<(PersonRef) -> V, Value>, order: SortOrder = ASC): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
+    @derived(@query.order_by(key, order))
   limit := (count: Int): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> -> @derived(@query.limit_to(count))
   offset := (count: Int): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> -> @derived(@query.skip(count))
   where_in := (column: String, ids: Int[]): PeopleQuery<ManagerLoaded, PeopleLoaded, ArticlesOfAuthorLoaded, ArticlesOfEditorLoaded> ->
@@ -148,10 +146,8 @@ export class ArticlesQuery<AuthorLoaded = Unloaded, EditorLoaded = Unloaded>
 
   where := (condition: Formula<(ArticleRef) -> Bool, Value>): ArticlesQuery<AuthorLoaded, EditorLoaded> ->
     @derived(@query.where(condition))
-  order_by := <V>(key: Formula<(ArticleRef) -> V, Value>): ArticlesQuery<AuthorLoaded, EditorLoaded> ->
-    @derived(@query.order_by(key, false))
-  order_by_desc := <V>(key: Formula<(ArticleRef) -> V, Value>): ArticlesQuery<AuthorLoaded, EditorLoaded> ->
-    @derived(@query.order_by(key, true))
+  order_by := <V>(key: Formula<(ArticleRef) -> V, Value>, order: SortOrder = ASC): ArticlesQuery<AuthorLoaded, EditorLoaded> ->
+    @derived(@query.order_by(key, order))
   limit := (count: Int): ArticlesQuery<AuthorLoaded, EditorLoaded> -> @derived(@query.limit_to(count))
   offset := (count: Int): ArticlesQuery<AuthorLoaded, EditorLoaded> -> @derived(@query.skip(count))
   where_in := (column: String, ids: Int[]): ArticlesQuery<AuthorLoaded, EditorLoaded> ->

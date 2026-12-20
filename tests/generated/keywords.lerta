@@ -1,6 +1,6 @@
 # fmt: off
 # Generated from a schema by orm: do not edit.
-import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, Row, Table, Value from '../../exports'
+import by_id, columns_of, Connection, create_statements, grouped, ids_of, lookup, Query, Row, SortOrder, Table, Value from '../../exports'
 import Formula from 'std:formula'
 
 export type Unloaded = {}
@@ -47,10 +47,8 @@ export class OrdersQuery<ParentLoaded = Unloaded, OrdersLoaded = Unloaded>
 
   where := (condition: Formula<(OrderRef) -> Bool, Value>): OrdersQuery<ParentLoaded, OrdersLoaded> ->
     @derived(@query.where(condition))
-  order_by := <V>(key: Formula<(OrderRef) -> V, Value>): OrdersQuery<ParentLoaded, OrdersLoaded> ->
-    @derived(@query.order_by(key, false))
-  order_by_desc := <V>(key: Formula<(OrderRef) -> V, Value>): OrdersQuery<ParentLoaded, OrdersLoaded> ->
-    @derived(@query.order_by(key, true))
+  order_by := <V>(key: Formula<(OrderRef) -> V, Value>, order: SortOrder = ASC): OrdersQuery<ParentLoaded, OrdersLoaded> ->
+    @derived(@query.order_by(key, order))
   limit := (count: Int): OrdersQuery<ParentLoaded, OrdersLoaded> -> @derived(@query.limit_to(count))
   offset := (count: Int): OrdersQuery<ParentLoaded, OrdersLoaded> -> @derived(@query.skip(count))
   where_in := (column: String, ids: Int[]): OrdersQuery<ParentLoaded, OrdersLoaded> ->

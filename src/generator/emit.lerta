@@ -36,7 +36,15 @@ export emit := (tables: TableSpec[], package: String): String ->
   parts.join("\n")
 
 header := (tables: TableSpec[], package: String) ->
-  names := ['columns_of', 'Connection', 'create_statements', 'Query', 'Row', 'Table', 'Value']
+  names :=
+    'columns_of'
+    'Connection'
+    'create_statements'
+    'Query'
+    'Row'
+    'SortOrder'
+    'Table'
+    'Value'
   relations := [relation for table in tables for relation in table.belongs_to]
   names.append ['by_id', 'ids_of'] unless relations.is_empty()
   names.push 'lookup' if relations.any((relation) -> relation.optional)

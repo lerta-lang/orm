@@ -1,6 +1,6 @@
 import DATABASES, Database from './databases'
 import Schema, TeamRef from './generated/schema'
-import FormulaError, Value from '../exports'
+import FormulaError, SortOrder, Value from '../exports'
 import Formula from 'std:formula'
 import PostgreSQLError from '../exports/postgres'
 import assert_rejects, assert_throws, describe, test from 'std:test'
@@ -120,8 +120,11 @@ for database in DATABASES
     describe 'the order and the window', ->
       test 'orders, limits and skips', ->
         db := await schema(database)
-        assert names_of(await db.people.order_by_desc(.age).limit(2).all()) == ['cid', 'ann']
+        assert names_of(await db.people.order_by(.age, DESC).limit(2).all()) == ['cid', 'ann']
         assert names_of(await db.people.order_by(.age).offset(1).all()) == ['ann', 'cid']
+        assert names_of(await db.people.order_by(.age, ASC).all()) == ['bob', 'ann', 'cid']
+        order: SortOrder = DESC
+        assert names_of(await db.people.order_by(.age, order).all()) == ['cid', 'ann', 'bob']
         assert (await db.people.order_by(.age).first())?.name == 'bob'
         assert await db.people.where(.age > 100).first() == nil
 
@@ -178,7 +181,7 @@ for database in DATABASES
         db := await schema(database)
         assert await db.people.where(.name == 'cid').update({ active: false, team_id: 1 }) == 1
         assert await db.people.where(not .active).count() == 2
-        assert (await db.teams.order_by_desc(.people.count()).first())?.name == 'core'
+        assert (await db.teams.order_by(.people.count(), DESC).first())?.name == 'core'
 
     describe 'a transaction', ->
       test 'runs the queries of a schema of its own, and rolls them back with it', ->
@@ -211,7 +214,7 @@ for database in DATABASES
         db := await schema(database)
         assert await db.people.where(.team?.name != nil).where(.team?.name != 'web').count() == 1
         assert await db.teams.where(.people.any(.team?.people.any(.age > 20) == true)).count() == 1
-        people := await db.people.where(.team_id != nil).order_by_desc(.team?.name).all()
+        people := await db.people.where(.team_id != nil).order_by(.team?.name, DESC).all()
         assert names_of(people) == ['bob', 'ann']
 
     describe 'the window of counts and changes', ->
@@ -222,7 +225,7 @@ for database in DATABASES
         assert await db.people.limit(0).first() == nil
         assert await db.people.order_by(.age).limit(1).update({ age: 18 }) == 1
         assert (await db.people.where(.age == 18).first())?.name == 'bob'
-        assert await db.people.order_by_desc(.age).limit(1).delete() == 1
+        assert await db.people.order_by(.age, DESC).limit(1).delete() == 1
         assert names_of(await db.people.order_by(.name).all()) == ['ann', 'bob']
 
       test 'is set by limit and offset, after the conditions whatever their order', ->

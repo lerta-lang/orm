@@ -137,7 +137,7 @@ for database in DATABASES
           names(await db.events.where(.starts_at > utc(1)).order_by(.name).all()) == ['e2', 'e3']
         assert await db.events.where(.starts_at in utc(1)..utc(3)).count() == 2
         assert await db.events.where(.starts_at in [utc(2), utc(9)]).count() == 1
-        assert names(await db.events.order_by_desc(.starts_at).all()) == ['e3', 'e2', 'e1']
+        assert names(await db.events.order_by(.starts_at, DESC).all()) == ['e3', 'e2', 'e1']
         assert await db.events.where(.ends_at == nil).count() == 3
         jst := LocalDateTime({
           year: 2026, month: 12, day: 20, hour: 11, minute: 0, second: 0.0, offset: JST

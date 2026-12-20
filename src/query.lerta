@@ -10,6 +10,11 @@ import Formula from 'std:formula'
 # The alias of the table's rows in the statements.
 ROW := 'r'
 
+## The order of the rows by a key: ascending, from the least, or descending.
+export enum SortOrder
+  ASC
+  DESC
+
 ## The rows of `table` that the conditions hold of, in the order of `orders`, of which the first
 ## `offset` are skipped and up to `limit` taken.
 export struct Query
@@ -32,10 +37,10 @@ export struct Query
     { @..., conditions: [@conditions..., { list..., sql }] }
 
   ## The rows in the order of the formula's value, after those of the orders before it.
-  order_by := <F>(key: Formula<F, Value>, descending: Bool): Query ->
-    order := fragment(@, key)
-    sql := descending then "#{order.sql} DESC" else order.sql
-    Query(@..., orders: [@orders..., Fragment({ sql, values: order.values })])
+  order_by := <F>(key: Formula<F, Value>, order: SortOrder): Query ->
+    ordered := fragment(@, key)
+    sql := order == DESC then "#{ordered.sql} DESC" else ordered.sql
+    Query(@..., orders: [@orders..., Fragment({ sql, values: ordered.values })])
 
   ## The query of another table, of the same connection.
   of := (name: String): Query ->

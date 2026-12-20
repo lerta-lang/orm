@@ -15,6 +15,7 @@ export IMPORTS :=
   'Query'
   'required'
   'Row'
+  'SortOrder'
   'Table'
   'Value'
 
