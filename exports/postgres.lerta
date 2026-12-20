@@ -5,6 +5,28 @@ import offset_of, offset_text from '../src/time'
 import PostgreSQL, Row as PostgreSQLRow, Transaction, Value as Taken from 'pg'
 export PostgreSQL, PostgreSQLError from 'pg'
 
+## The connection of the queries to a database that it connects to, as PostgreSQL.connect does,
+## as `Schema(await connect('127.0.0.1', user: 'app', database: 'app'))`, as connection_of makes it
+## of `time_zone` and `log`.
+export connect := (host: String, {
+  port = 5432
+  user: String
+  password = ''
+  database: String?
+  tls = false
+  trusted: String?
+  time_zone = '+00:00'
+  log: Log = quiet
+}): Promise<Connection> ->
+  connected := await PostgreSQL.connect(host, { port, user, password, database, tls, trusted })
+
+  # The caller has no database to close if the session is not set up.
+  try
+    await connection_of(connected, { time_zone, log })
+  catch error: Error
+    connected.close()
+    throw error
+
 ## The connection of the queries to the database, as `Schema(await connection_of(database))` of
 ## `await PostgreSQL.connect('127.0.0.1', user: 'app', database: 'app')`, whose times are written
 ## at the offset from UTC of `time_zone`, as `+09:00`, which the session's time zone is set to

@@ -30,11 +30,10 @@ table people: Person
 
 ```lerta
 import Schema from './schema'
-import connection_of, SQLite from 'orm/sqlite'
+import open from 'orm/sqlite'
 
-database := SQLite.open('app.db')
-database.execute('PRAGMA foreign_keys = ON')  # SQLite checks the foreign keys only so
-db := Schema(await connection_of(database))
+db := Schema(await open('app.db'))
+await db.connection.execute('PRAGMA foreign_keys = ON', [])  # SQLite checks the foreign keys only so
 await db.create_tables()
 core := await db.teams.insert({ name: 'core' })
 await db.people.insert({ name: 'ann', age: 30, team_id: core.id })
@@ -51,13 +50,13 @@ The connection is of the module of the database, which gives its package's class
 
 | Module | |
 |---|---|
-| `orm/sqlite` | `connection_of(database: SQLite, { time_zone = '+00:00', log })`, with `SQLite`, `OpenMode` and `SQLiteError` of [sqlite](../sqlite) |
-| `orm/mysql` | `connection_of(database: MySQL, { time_zone = '+00:00', log })`, with `MySQL` and `MySQLError` of [mysql](../mysql): `await connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app'))` |
-| `orm/postgres` | `connection_of(database: PostgreSQL, { time_zone = '+00:00', log })`, with `PostgreSQL` and `PostgreSQLError` of [pg](../pg) |
+| `orm/sqlite` | `open(path, { ..., time_zone = '+00:00', log })`, of the options of `SQLite.open`, and `connection_of(database: SQLite, { time_zone = '+00:00', log })` of a database opened apart, with `SQLite`, `OpenMode` and `SQLiteError` of [sqlite](../sqlite) |
+| `orm/mysql` | `connect(host, { ..., time_zone = '+00:00', log })`, of the options of `MySQL.connect`, as `await connect('127.0.0.1', user: 'app', database: 'app')`, and `connection_of(database: MySQL, { time_zone = '+00:00', log })`, with `MySQL` and `MySQLError` of [mysql](../mysql) |
+| `orm/postgres` | `connect(host, { ..., time_zone = '+00:00', log })`, of the options of `PostgreSQL.connect`, and `connection_of(database: PostgreSQL, { time_zone = '+00:00', log })`, with `PostgreSQL` and `PostgreSQLError` of [pg](../pg) |
 
 `log: (sql, values) -> ...` gives each statement of the queries, the schema and the migrations to a function before it runs, as `log: (sql, values) -> print "#{sql} #{values}"` prints them: the SQL as the database reads it, of `$1` and on in PostgreSQL, and the values as the statement was given them, a time before it is written at the offset. The statements that set up the session and those that begin and end a transaction are not given to it.
 
-`connection_of` gives a `Promise` of the connection, SQLite's too, whose times are at the offset from UTC of `time_zone` (see [Times](#times)).
+`open`, `connect` and `connection_of` give a `Promise` of the connection, SQLite's too, whose times are at the offset from UTC of `time_zone` (see [Times](#times)).
 
 For each table, it gives:
 
@@ -146,9 +145,9 @@ A program of the project applies the steps:
 ```lerta
 import MIGRATIONS from './migrations/index'
 import run_migrations from 'orm'
-import connection_of, SQLite from 'orm/sqlite'
+import open from 'orm/sqlite'
 
-await run_migrations(-> await connection_of(SQLite.open('app.db')), MIGRATIONS)
+await run_migrations(-> await open('app.db'), MIGRATIONS)
 ```
 
 - It applies the steps that the table `orm_migrations` does not record, in their order, and records each; with `--status`, it prints whether each step is applied or pending. `migrate(connection, MIGRATIONS)` applies them of a connection.

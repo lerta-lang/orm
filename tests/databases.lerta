@@ -1,9 +1,9 @@
 # The databases that the tests run against: SQLite, and MySQL and PostgreSQL where the ports of
 # their servers are given, as compose.yaml runs them.
 import Connection, Log, quiet from '../src/connection'
-import connection_of as mysql_of, MySQL from '../exports/mysql'
-import connection_of as pg_of, PostgreSQL from '../exports/postgres'
-import connection_of as sqlite_of, SQLite from '../exports/sqlite'
+import connect as connect_mysql, MySQL from '../exports/mysql'
+import connect as connect_pg, PostgreSQL from '../exports/postgres'
+import open as open_sqlite from '../exports/sqlite'
 import env from 'std:process'
 
 ## A database by its name, whose `open` gives a connection to an empty one of the name, apart from
@@ -17,7 +17,7 @@ export struct Database
 
 export DATABASES: Database[] = [
   { name: 'SQLite', connect: (_, time_zone, log) ->
-    await sqlite_of(SQLite.open(':memory:'), { time_zone, log })
+    await open_sqlite(':memory:', { time_zone, log })
   }
   mysql()...
   postgres()...
@@ -32,10 +32,10 @@ mysql := (): Database[] ->
     await server.execute("CREATE DATABASE orm_#{name}")
     server.close()
     database := "orm_#{name}"
-    connected := await MySQL.connect(
-      '127.0.0.1', port: port, user: 'root', password: 'root', database: database
+    await connect_mysql(
+      '127.0.0.1'
+      { port, user: 'root', password: 'root', database, time_zone, log }
     )
-    await mysql_of(connected, { time_zone, log })
   [{ name: 'MySQL', connect }]
 
 postgres := (): Database[] ->
@@ -48,8 +48,8 @@ postgres := (): Database[] ->
     await server.execute("CREATE DATABASE orm_#{name}")
     server.close()
     database := "orm_#{name}"
-    connected := await PostgreSQL.connect(
-      '127.0.0.1', port: port, user: 'postgres', password: 'postgres', database: database
+    await connect_pg(
+      '127.0.0.1'
+      { port, user: 'postgres', password: 'postgres', database, time_zone, log }
     )
-    await pg_of(connected, { time_zone, log })
   [{ name: 'PostgreSQL', connect }]

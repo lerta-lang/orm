@@ -2,8 +2,26 @@
 import Cells, Connection, connection_by, Driver, Log, quiet, Stored from '../src/connection'
 import SQLITE from '../src/dialect'
 import offset_of from '../src/time'
-import Row as SQLiteRow, SQLite, Transaction, Value as Taken from 'sqlite'
+import OpenMode, Row as SQLiteRow, SQLite, Transaction, Value as Taken from 'sqlite'
 export OpenMode, SQLite, SQLiteError from 'sqlite'
+
+## The connection of the queries to a database that it opens, as SQLite.open does, as
+## `Schema(await open('app.db'))`, as connection_of makes it of `time_zone` and `log`.
+export open := (path: String, {
+  mode: OpenMode = 'rwc'
+  busy_timeout: Float = 5.0
+  statement_cache: Int = 16
+  time_zone = '+00:00'
+  log: Log = quiet
+}): Promise<Connection> ->
+  connected := SQLite.open(path, { mode, busy_timeout, statement_cache })
+
+  # The caller has no database to close if the connection is not made.
+  try
+    await connection_of(connected, { time_zone, log })
+  catch error: Error
+    connected.close()
+    throw error
 
 ## The connection of the queries to the database, as
 ## `Schema(await connection_of(SQLite.open('app.db')))`, whose times are kept at the offset from

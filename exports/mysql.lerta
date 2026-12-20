@@ -5,6 +5,34 @@ import offset_of, offset_text from '../src/time'
 import MySQL, Row as MySQLRow, Transaction, Value as Taken from 'mysql'
 export MySQL, MySQLError from 'mysql'
 
+## The connection of the queries to a database that it connects to, as MySQL.connect does, as
+## `Schema(await connect('127.0.0.1', user: 'app', database: 'app'))`, as connection_of makes it
+## of `time_zone` and `log`.
+export connect := (host: String, {
+  port = 3306
+  user: String
+  password = ''
+  database: String?
+  tls = false
+  trusted: String?
+  server_public_key: String?
+  allow_public_key_retrieval = false
+  statement_cache = 16
+  time_zone = '+00:00'
+  log: Log = quiet
+}): Promise<Connection> ->
+  connected := await MySQL.connect(host, {
+    port, user, password, database, tls, trusted, server_public_key, allow_public_key_retrieval,
+    statement_cache
+  })
+
+  # The caller has no database to close if the session is not set up.
+  try
+    await connection_of(connected, { time_zone, log })
+  catch error: Error
+    connected.close()
+    throw error
+
 ## The connection of the queries to the database, as
 ## `Schema(await connection_of(await MySQL.connect('127.0.0.1', user: 'app', database: 'app')))`,
 ## whose times are kept at the offset from UTC of `time_zone`, as `+09:00`, which the session's

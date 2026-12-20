@@ -1,0 +1,20 @@
+import connection_of, open, SQLite from '../exports/sqlite'
+import describe, test from 'std:test'
+
+describe 'open', ->
+  test 'opens the database of the options of SQLite.open', ->
+    refused :=
+      try
+        await open('/nonexistent/app.db', mode: 'ro')
+        false
+      catch _: Error
+        true
+    assert refused
+    connection := await open(':memory:', mode: 'rwc', busy_timeout: 1.0, statement_cache: 0)
+    assert (await connection.query('SELECT 1 AS one', []))[0].int('one') == 1
+
+describe 'connection_of', ->
+  test 'makes the connection of a database opened apart', ->
+    connection := await connection_of(SQLite.open(':memory:'), time_zone: '+09:00')
+    assert connection.offset == 9 * 3600
+    assert (await connection.query('SELECT 1 AS one', []))[0].int('one') == 1
