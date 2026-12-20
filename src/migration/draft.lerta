@@ -156,11 +156,13 @@ export index_module := (ids: String[], package: String): String ->
   imports := ["import up as up_#{number} from './#{id}'" for (number, id) in numbers.zip(ids)]
   steps := ["  { id: #{id.to_literal()}, up: up_#{number} }" for (number, id) in numbers.zip(ids)]
   lines := [
+    '# fmt: off'
     '# The migrations in their order, as orm lists them: do not edit.'
     "import MigrationStep from '#{package}'"
     imports...
     ''
-    'export MIGRATIONS: MigrationStep[] ='
+    'export MIGRATIONS: MigrationStep[] = ['
     steps...
+    ']'
   ]
   "#{lines.join("\n")}\n"

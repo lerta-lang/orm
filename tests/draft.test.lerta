@@ -110,13 +110,15 @@ describe 'draft', ->
 
   test 'lists the migrations in their order', ->
     expected := """
+      # fmt: off
       # The migrations in their order, as orm lists them: do not edit.
       import MigrationStep from 'db'
       import up as up_1 from './0001_create'
       import up as up_2 from './0002_add_tags'
 
-      export MIGRATIONS: MigrationStep[] =
+      export MIGRATIONS: MigrationStep[] = [
         { id: '0001_create', up: up_1 }
         { id: '0002_add_tags', up: up_2 }
+      ]
       """
     assert index_module(['0001_create', '0002_add_tags'], 'db') == expected
