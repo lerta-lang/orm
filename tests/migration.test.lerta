@@ -1,6 +1,7 @@
 import DATABASES, Database from './databases'
 import Connection from '../src/connection'
-import migrate, MigrationError, MigrationStep from '../src/migration/migration'
+import migrate from '../src/migration/apply'
+import MigrationError, MigrationStep from '../src/migration/migration'
 import Column, Index from '../src/model'
 import assert_rejects, describe, test from 'std:test'
 

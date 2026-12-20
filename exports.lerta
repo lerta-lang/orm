@@ -8,6 +8,5 @@ export by_id, grouped, ids_of, lookup, required from './src/loading'
 export create_statements from './src/ddl'
 export generate from './src/generator/generate'
 export SchemaError from './src/generator/source'
-export
-  Migration, MigrationError, MigrationStep, migrate, run_migrations
-from './src/migration/migration'
+export Migration, MigrationError, MigrationStep from './src/migration/migration'
+export migrate, run_migrations from './src/migration/apply'

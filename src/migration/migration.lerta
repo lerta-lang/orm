@@ -1,13 +1,10 @@
-# The migrations of a database: the steps that alter its tables, each applied once, in their
-# order, as the table orm_migrations records.
+# What the steps of the migrations alter the tables of a database by.
 import column_changed, index_dropped, index_renamed, key_added, key_dropped from './alter'
 import key_renamed, rebuilt, table_renamed from './alter'
 import Connection, Row from '../connection'
 import column_definition, create_index, table_statements from '../ddl'
 import Column, foreign_key_name, Index, indexes_of, Table from '../model'
 import Value from '../values'
-import argv from 'std:process'
-import UTCDateTime from 'std:time'
 
 ## What is wrong with the migrations, or with a step that alters a table it has not.
 export struct MigrationError: Error
@@ -245,85 +242,12 @@ retargeted := (table: Table, from: String, to: String) ->
   ]
   Table(table..., columns: columns)
 
-## Applies the steps that the database has not, in their order, each in a transaction where the
-## database alters its tables in one: of MySQL, which commits each statement, a step that fails
-## leaves those before it applied. Gives the ids of the steps applied.
-export migrate := (connection: Connection, steps: MigrationStep[]): Promise<String[]> ->
-  recorded := await recorded_ids(connection, steps)
-  migration := Migration(connection)
-  applied: String[]
-  for step in steps
-    migration.applying = step.id not in recorded
-    unless migration.applying
-      await step.up(migration)
-      continue
-    apply := (inner: Connection): Promise ->
-      migration.connection = inner
-      await step.up(migration)
-      sql := "INSERT INTO orm_migrations (id, applied_at) VALUES (#{placeholders(inner, 2)})"
-      await inner.execute(sql, [step.id, UTCDateTime.now()])
-    case connection.dialect.engine
-      when MYSQL then await apply(connection)
-      when SQLITE then await sqlite_applied(connection, apply)
-      when POSTGRES then await connection.transaction(apply)
-    migration.connection = connection
-    applied.push step.id
-  applied
-
-## Applies the steps, as `migrate`, or with `--status` among the arguments of the program, prints
-## each step's id after whether it is applied or pending: what a program that migrates runs, of
-## the connection that `connect` gives, which it closes.
-export run_migrations := (connect: () -> Promise<Connection>, steps: MigrationStep[]): Promise ->
-  connection := await connect()
-  try
-    if '--status' in argv
-      recorded := await recorded_ids(connection, steps)
-      print "#{step.id in recorded then 'applied' else 'pending'} #{step.id}" for step in steps
-    else
-      print "applied #{id}" for id in await migrate(connection, steps)
-  finally
-    connection.close()
-
-# The ids that orm_migrations records, which it is created to, of steps that are each among the
-# steps, before those that are not recorded, as a step is applied after those before it.
-recorded_ids := (connection: Connection, steps: MigrationStep[]) ->
-  dialect := connection.dialect
-  id := dialect.type_of('String', 255)
-  applied_at := dialect.type_of('UTCDateTime', nil)
-  columns := "id #{id} PRIMARY KEY, applied_at #{applied_at} NOT NULL"
-  await connection.execute("CREATE TABLE IF NOT EXISTS orm_migrations (#{columns})", [])
-  rows := await connection.query('SELECT id FROM orm_migrations', [])
-  recorded := [row.text('id')! for row in rows]
-  ids := [step.id for step in steps]
-  unknown := recorded.find((id) -> id not in ids)
-  throw MigrationError("#{unknown} is applied, but is no step of the migrations") if unknown != nil
-  pending := ids.find((id) -> id not in recorded) else return recorded
-  first := ids.index_of(pending)!
-  later := ids.find((id) -> id in recorded and ids.index_of(id)! > first)
-  throw MigrationError("#{later} is applied, but #{pending} before it is not") if later != nil
-  recorded
-
-# Of SQLite, which counts the rows that refer to a table dropped as broken, as a rebuild drops one:
-# with its foreign keys checked once the step is applied instead, before it commits, as they can
-# be turned off only outside a transaction.
-sqlite_applied := (connection: Connection, apply: (Connection) -> Promise) ->
-  checked := (await connection.query('PRAGMA foreign_keys', []))[0].int('foreign_keys') == 1
-  await connection.execute('PRAGMA foreign_keys = OFF', [])
-  try
-    await connection.transaction((inner) ->
-      await apply(inner)
-      broken := await inner.query('PRAGMA foreign_key_check', [])
-      unless broken.is_empty()
-        table := broken[0].text('table')!
-        throw MigrationError("rows of #{table} refer to rows that the step leaves none of")
-    )
-  finally
-    await connection.execute('PRAGMA foreign_keys = ON', []) if checked
-
-placeholders := (connection: Connection, count: Int) ->
-  numbered := connection.dialect.numbered
-  placeholders := [
-    for index in 0..count
-      numbered then "$#{index + 1}" else '?'
-  ]
-  placeholders.join(', ')
+## Runs the step on the migration, of the connection: with its statements where it is applying the
+## step, or without them, of a step applied before, as the migration only learns the tables of it
+## then. Internal to the package, as migrate runs the steps by it.
+export run_step := (
+  migration: Migration, step: MigrationStep, connection: Connection, applying: Bool
+): Promise ->
+  migration.connection = connection
+  migration.applying = applying
+  await step.up(migration)
