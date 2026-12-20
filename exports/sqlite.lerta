@@ -59,9 +59,9 @@ taken_of := (value: Stored): Taken ->
   value then 1 else 0
 
 cells_of := (row: SQLiteRow): Cells ->
-  Cells({
+  {
     int: (name) -> row.int(name)
     float: (name) -> row.float(name)
     text: (name) -> row.text(name)
     bool: (name) -> row.int(name)?.equals(1)
-  })
+  }

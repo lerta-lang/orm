@@ -15,17 +15,17 @@ export joined := (parts: Fragment[], separators: String...): Fragment ->
   var sql = parts[0].sql
   for separator at index in separators
     sql += separator + parts[index + 1].sql
-  Fragment({ sql: "(#{sql})", values: [value for part in parts for value in part.values] })
+  { sql: "(#{sql})", values: [value for part in parts for value in part.values] }
 
 ## The SQL and the fragments in turn, as one fragment: a fragment may be of several of them.
 export spliced := (parts: (String | Fragment)[]): Fragment ->
-  Fragment({
+  {
     sql: [
       for part in parts
         part is String then part else part.sql
     ].join()
     values: [value for part in parts when part is Fragment for value in part.values]
-  })
+  }
 
 ## Throws the FormulaError that SQL cannot compute `what`.
 export fail := (what: String): never -> throw FormulaError("SQL cannot compute #{what}")

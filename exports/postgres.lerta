@@ -65,9 +65,9 @@ connected := (database: PostgreSQL | Transaction, close: () -> void): Driver ->
 taken := (values: Stored[]): Taken[] -> [value for value in values]
 
 cells_of := (row: PostgreSQLRow): Cells ->
-  Cells({
+  {
     int: (name) -> row.int(name)
     float: (name) -> row.float(name)
     text: (name) -> row.text(name)
     bool: (name) -> row.bool(name)
-  })
+  }

@@ -160,7 +160,7 @@ export class Migration
     dialect := @dialect()
     if dialect.engine == SQLITE
       return await @run(rebuilt(dialect, new))
-    unique := Index({ columns: [column.name], unique: true })
+    unique := Index(columns: [column.name], unique: true)
     statements: String[]
     if before.unique and not column.unique
       statements.push index_dropped(dialect, table, unique)
@@ -218,7 +218,7 @@ export class Migration
     # After a column is added as optional, and given its value: the rest of its declaration.
     completed := (table: String, column: Column): String[] ->
       dialect := @dialect()
-      unique := Index({ columns: [column.name], unique: true })
+      unique := Index(columns: [column.name], unique: true)
       indexes: String[]
       if column.unique
         indexes.push create_index(dialect, table, unique)

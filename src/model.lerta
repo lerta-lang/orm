@@ -38,7 +38,7 @@ export index_name := (table: String, columns: String[], unique: Bool): String ->
 export indexes_of := (table: Table): Index[] ->
   unique := [
     for column in table.columns when column.unique
-      Index({ columns: [column.name], unique: true })
+      Index(columns: [column.name], unique: true)
   ]
   [unique..., table.indexes...]
 

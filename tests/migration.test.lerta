@@ -30,14 +30,14 @@ CREATE: MigrationStep =
   up: (m) ->
     await m.create_table(
       'people'
-      [Column({ name: 'name', type: 'String', length: 100 })]
-      indexes: [Index({ columns: ['name'], unique: false })]
+      [{ name: 'name', type: 'String', length: 100 }]
+      indexes: [{ columns: ['name'], unique: false }]
     )
     await m.create_table(
       'articles'
       [
-        Column({ name: 'title', type: 'String', unique: true })
-        Column({ name: 'author_id', type: 'Int', references: 'people' })
+        { name: 'title', type: 'String', unique: true }
+        { name: 'author_id', type: 'Int', references: 'people' }
       ]
     )
 
@@ -50,24 +50,21 @@ SEED: MigrationStep =
 ALTER: MigrationStep =
   id: '0003_alter'
   up: (m) ->
-    await m.add_column('people', Column({ name: 'age', type: 'Int' }), value: 30)
-    await m.add_column('people', Column({ name: 'nick', type: 'String', optional: true }))
+    await m.add_column('people', { name: 'age', type: 'Int' }, value: 30)
+    await m.add_column('people', { name: 'nick', type: 'String', optional: true })
     await m.rename_column('people', 'name', 'full_name')
-    await m.change_column(
-      'people'
-      Column({ name: 'nick', type: 'String', unique: true, optional: true })
-    )
+    await m.change_column('people', { name: 'nick', type: 'String', unique: true, optional: true })
     await m.rename_table('articles', 'posts')
     await m.rename_column('posts', 'author_id', 'writer_id')
     await m.drop_column('people', 'nick')
-    await m.create_index('posts', Index({ columns: ['writer_id', 'title'], unique: true }))
+    await m.create_index('posts', { columns: ['writer_id', 'title'], unique: true })
 
 CHANGE: MigrationStep =
   id: '0004_change'
   up: (m) ->
-    await m.drop_index('posts', Index({ columns: ['writer_id', 'title'], unique: true }))
-    await m.change_column('people', Column({ name: 'age', type: 'Float', optional: true }))
-    await m.create_table('tags', [Column({ name: 'name', type: 'String' })])
+    await m.drop_index('posts', { columns: ['writer_id', 'title'], unique: true })
+    await m.change_column('people', { name: 'age', type: 'Float', optional: true })
+    await m.create_table('tags', [{ name: 'name', type: 'String' }])
     await m.drop_table('tags')
 
 KEYS: MigrationStep =
@@ -75,10 +72,10 @@ KEYS: MigrationStep =
   up: (m) ->
     await m.add_column(
       'posts'
-      Column({ name: 'editor_id', type: 'Int', references: 'people', unique: true })
+      { name: 'editor_id', type: 'Int', references: 'people', unique: true }
       value: 1
     )
-    await m.change_column('posts', Column({ name: 'title', type: 'String' }))
+    await m.change_column('posts', { name: 'title', type: 'String' })
     await m.drop_column('posts', 'writer_id')
 
 for database in DATABASES
@@ -128,7 +125,7 @@ for database in DATABASES
         up: (m) ->
           await m.create_table(
             'nodes'
-            [Column({ name: 'parent_id', type: 'Int', references: 'nodes', optional: true })]
+            [{ name: 'parent_id', type: 'Int', references: 'nodes', optional: true }]
           )
           await m.rename_table('nodes', 'items')
       await migrate(connection, [step])
@@ -140,16 +137,14 @@ for database in DATABASES
       connection := await opened(database, 'missing')
       await migrate(connection, [CREATE])
       steps: MigrationStep[] =
-        { id: 'a', up: (m) -> await m.add_column('nobody', Column({ name: 'x', type: 'Int' })) }
+        { id: 'a', up: (m) -> await m.add_column('nobody', { name: 'x', type: 'Int' }) }
         { id: 'b', up: (m) -> await m.drop_column('people', 'nothing') }
-        { id: 'c', up: (m) ->
-          await m.drop_index('people', Index({ columns: ['name'], unique: true }))
-        }
+        { id: 'c', up: (m) -> await m.drop_index('people', { columns: ['name'], unique: true }) }
         { id: 'd', up: (m) ->
-          await m.change_column('articles', Column({ name: 'author_id', type: 'Int' }))
+          await m.change_column('articles', { name: 'author_id', type: 'Int' })
         }
         { id: 'e', up: (m) ->
-          column := Column({ name: 'author_id', type: 'String', references: 'people' })
+          column := Column(name: 'author_id', type: 'String', references: 'people')
           await m.change_column('articles', column)
         }
       messages :=

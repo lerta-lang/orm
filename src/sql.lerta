@@ -70,7 +70,7 @@ class Translation
   sql := (term: Term, scope: Map<String, Bound>): Fragment ->
     case term
       when Member then @member(term, scope)
-      when Outside then Fragment({ sql: '?', values: [@outside[term.index]] })
+      when Outside then { sql: '?', values: [@outside[term.index]] }
       when OutsideList
         values := @outside_lists[term.index]
         listed(@dialect, @offset, values, nil)
@@ -97,7 +97,7 @@ class Translation
           joined([value, first, value, last], ' >= ', ' AND ', ' < ')
       when Otherwise
         both := joined([@sql(term.value, scope), @sql(term.fallback, scope)], ', ')
-        Fragment({ sql: "COALESCE#{both.sql}", values: both.values })
+        { sql: "COALESCE#{both.sql}", values: both.values }
       when MethodCall then @method_call(term, scope)
       when Parameter then fail("the row #{term.name}, which is no value")
       else fail('a term that is no column, operator or relation')
@@ -159,7 +159,7 @@ class Translation
       { sql, values: [text.values..., part.values...] }
 
     templated := (left: Fragment, right: Fragment, write: (String, String) -> String) ->
-      Fragment({ sql: write(left.sql, right.sql), values: [left.values..., right.values...] })
+      Fragment(sql: write(left.sql, right.sql), values: [left.values..., right.values...])
 
     # A column of a row, or of the row that a row belongs to, which a subquery reads.
     member := (member: Member, scope: Map<String, Bound>): Fragment ->
@@ -188,26 +188,26 @@ class Translation
       key := @member(Member(owner..., name: 'id', optional: false), scope)
       column := "#{alias}.#{@identifier(found.column)}"
       from := "FROM #{@identifier(table.name)} #{alias} WHERE #{column} = #{key.sql}"
-      computed :=
+      computed: Fragment =
         case call.name
-          when 'count' then Fragment({ sql: "(SELECT COUNT(*) #{from})", values: key.values })
+          when 'count' then { sql: "(SELECT COUNT(*) #{from})", values: key.values }
           when 'any'
             test := call.arguments[0] as Function else fail('any of no function')
             inner := Map([(name, bound) for (name, bound) in scope])
             inner[test.parameters[0]] = Bound({ table, alias })
             condition := @sql(test.body, inner)
-            Fragment({
+            {
               sql: "EXISTS (SELECT 1 #{from} AND #{condition.sql})"
               values: [key.values..., condition.values...]
-            })
+            }
           else fail("the method #{call.name}")
       return computed if owner.object is Parameter
 
       # Of a row that a row may not belong to, as `p.team?.people`, which is nil without it.
-      Fragment({
+      {
         sql: "(CASE WHEN #{key.sql} IS NULL THEN NULL ELSE #{computed.sql} END)"
         values: [key.values..., computed.values...]
-      })
+      }
 
     # The scalar that the term is, by its name in Lerta, if SQL tells: that of a column, of a value
     # outside, or of what an operator gives of them.

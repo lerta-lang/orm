@@ -43,8 +43,7 @@ export struct Query
     Query(@..., orders: [@orders..., Fragment({ sql, values: ordered.values })])
 
   ## The query of another table, of the same connection.
-  of := (name: String): Query ->
-    Query({ connection: @connection, tables: @tables, table: @tables[name]! })
+  of := (name: String): Query -> { connection: @connection, tables: @tables, table: @tables[name]! }
 
   rows := (): Promise<Row[]> ->
     select := Fragment("SELECT #{ROW}.* FROM #{identifier(@, @table.name)} #{ROW}")
@@ -98,24 +97,21 @@ filter := (query: Query) ->
   { conditions } := query
   return Fragment('') if conditions.is_empty()
   where := [condition.sql for condition in conditions].join(' AND ')
-  Fragment({
+  Fragment(
     sql: " WHERE #{where}"
     values: [value for condition in conditions for value in condition.values]
-  })
+  )
 
 order := (query: Query) ->
   { orders } := query
   return Fragment('') if orders.is_empty()
   by := [order.sql for order in orders].join(', ')
-  Fragment({
-    sql: " ORDER BY #{by}"
-    values: [value for order in orders for value in order.values]
-  })
+  Fragment(sql: " ORDER BY #{by}", values: [value for order in orders for value in order.values])
 
 # The greatest Int stands for no limit, as MySQL has no other.
 window := (query: Query) ->
   return Fragment('') if query.limit == nil and query.offset == nil
-  Fragment({ sql: ' LIMIT ? OFFSET ?', values: [query.limit else INT_MAX, query.offset else 0] })
+  Fragment(sql: ' LIMIT ? OFFSET ?', values: [query.limit else INT_MAX, query.offset else 0])
 
 # The count, which a database would take for none below 0.
 counted := (count: Int, what: String) ->
@@ -131,13 +127,13 @@ selected_ids := (query: Query) ->
 # table, as MySQL reads no other of the table that it changes, nor a LIMIT in IN.
 rows_of_ids := (query: Query) ->
   ids := selected_ids(query)
-  Fragment({ sql: " WHERE id IN (SELECT id FROM (#{ids.sql}) AS ids)", values: ids.values })
+  Fragment(sql: " WHERE id IN (SELECT id FROM (#{ids.sql}) AS ids)", values: ids.values)
 
 concatenated := (parts: Fragment[]) ->
-  Fragment({
+  Fragment(
     sql: [part.sql for part in parts].join()
     values: [value for part in parts for value in part.values]
-  })
+  )
 
 run_query := (query: Query, parts: Fragment[]) ->
   statement := concatenated(parts)

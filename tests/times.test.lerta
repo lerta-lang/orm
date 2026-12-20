@@ -33,9 +33,8 @@ for database in DATABASES
 
       test 'is kept at the offset of the time zone, and read in local time as a LocalDateTime', ->
         (connection, db) := await opened(database, '+09:00')
-        ends_at := LocalDateTime({
+        ends_at := LocalDateTime
           year: 2026, month: 12, day: 20, hour: 12, minute: 0, second: 30.5, offset: JST
-        })
         await db.events.insert({ name: 'a', starts_at: utc(3), ends_at })
         assert (await kept(connection, 'starts_at')).starts_with('2026-12-20 12:00:00')
         assert (await kept(connection, 'ends_at')).starts_with('2026-12-20 12:00:30.5')
@@ -45,9 +44,8 @@ for database in DATABASES
 
       test 'of another offset is kept as the same time at the time zone', ->
         (connection, db) := await opened(database, '+09:00')
-        ends_at := LocalDateTime({
-          year: 2026, month: 12, day: 20, hour: 3, minute: 0, second: 0.0, offset: 0
-        })
+        ends_at :=
+          LocalDateTime(year: 2026, month: 12, day: 20, hour: 3, minute: 0, second: 0.0, offset: 0)
         await db.events.insert({ name: 'a', starts_at: utc(3), ends_at })
         assert (await kept(connection, 'ends_at')).starts_with('2026-12-20 12:00:00')
         read := (await db.events.first())!.ends_at!
@@ -69,8 +67,7 @@ for database in DATABASES
 
       test 'keeps its microseconds in the year 9999, and before 1970', ->
         (_, db) := await opened(database, '-03:30')
-        late :=
-          UTCDateTime({ year: 9999, month: 12, day: 30, hour: 0, minute: 0, second: 1.000001 })
+        late := UTCDateTime(year: 9999, month: 12, day: 30, hour: 0, minute: 0, second: 1.000001)
         early := UTCDateTime.of(1969, 12, 31, hour: 23, minute: 59, second: 59.25)!
         await db.events.insert({ name: 'a', starts_at: late })
         await db.events.insert({ name: 'b', starts_at: early })
@@ -139,9 +136,8 @@ for database in DATABASES
         assert await db.events.where(.starts_at in [utc(2), utc(9)]).count() == 1
         assert names(await db.events.order_by(.starts_at, DESC).all()) == ['e3', 'e2', 'e1']
         assert await db.events.where(.ends_at == nil).count() == 3
-        jst := LocalDateTime({
+        jst := LocalDateTime
           year: 2026, month: 12, day: 20, hour: 11, minute: 0, second: 0.0, offset: JST
-        })
         assert await db.events.where(.starts_at == jst.to_utc()).count() == 1
 
       test 'of LocalDateTimes takes a range and a list', ->

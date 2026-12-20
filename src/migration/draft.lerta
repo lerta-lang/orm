@@ -11,14 +11,14 @@ export tables_of := (source: String): Table[] ->
     for table in resolve(parse_schema(source))
       columns := [
         for column in table.columns
-          Column({
+          Column(
             name: column.name
             type: column.type
             length: column.length
             references: column.references
             optional: column.optional
             unique: column.unique
-          })
+          )
       ]
       indexes := [
         for (columns, unique) in table.indexes

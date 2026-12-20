@@ -101,7 +101,7 @@ export SQLITE: Dialect =
   # GLOB, as LIKE ignores the case of ASCII letters.
   starts_with: (text, prefix) ->
     escaped := prefix.replace('[', '[[]').replace('*', '[*]').replace('?', '[?]')
-    spliced(['(', text, ' GLOB ', Fragment({ sql: '?', values: ["#{escaped}*"] }), ')'])
+    spliced(['(', text, ' GLOB ', Fragment(sql: '?', values: ["#{escaped}*"]), ')'])
   ends_with: (text, part) ->
     start := spliced(['max(length(', text, ') - length(', part, ') + 1, 1)'])
     spliced(['(substr(', text, ', ', start, ') = ', part, ')'])
@@ -111,7 +111,7 @@ export SQLITE: Dialect =
 # in a string of MySQL.
 liked := (text: Fragment, prefix: String) ->
   escaped := prefix.replace('!', '!!').replace('%', '!%').replace('_', '!_')
-  pattern := Fragment({ sql: '?', values: ["#{escaped}%"] })
+  pattern := Fragment(sql: '?', values: ["#{escaped}%"])
   spliced(['(', text, ' LIKE ', pattern, " ESCAPE '!')"])
 
 MYSQL_TYPES := Map(
